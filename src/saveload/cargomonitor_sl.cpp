@@ -13,6 +13,7 @@
 #include "compat/cargomonitor_sl_compat.h"
 
 #include "../cargomonitor.h"
+#include "../sl/extended_ver_sl.h"
 
 #include "../safeguards.h"
 
@@ -25,6 +26,13 @@ struct TempStorage {
 };
 
 /** Description of the #TempStorage structure for the purpose of load and save. */
+/** Pack a cargo monitor number as JGRPP 0.74.0 does, when exporting for it. */
+static uint32_t CargoMonitorForSave(uint32_t number)
+{
+	if (!_sl_export_jgrpp) return number;
+	return (number & 0x1FFFF) | (GB(number, 18, 6) << 19) | (GB(number, 24, 4) << 25);
+}
+
 static const SaveLoad _cargomonitor_pair_desc[] = {
 	SLE_VAR(TempStorage, number, VarTypes::U32),
 	SLE_VAR(TempStorage, amount, VarTypes::U32),
@@ -58,7 +66,7 @@ struct CMDLChunkHandler : ChunkHandler {
 		int i = 0;
 		CargoMonitorMap::const_iterator iter = _cargo_deliveries.begin();
 		while (iter != _cargo_deliveries.end()) {
-			storage.number = iter->first;
+			storage.number = CargoMonitorForSave(iter->first);
 			storage.amount = iter->second;
 
 			SlSetArrayIndex(i);
@@ -82,6 +90,9 @@ struct CMDLChunkHandler : ChunkHandler {
 			SlObject(&storage, slt);
 
 			if (fix) storage.number = FixupCargoMonitor(storage.number);
+			if (SlXvIsFeatureMissing(XSLFI_COMPANIES_240)) {
+				storage.number = (storage.number & 0x1FFFF) | (GB(storage.number, 19, 6) << 18) | (GB(storage.number, 25, 4) << 24);
+			}
 
 			std::pair<CargoMonitorID, uint32_t> p(storage.number, storage.amount);
 			_cargo_deliveries.insert(p);
@@ -102,7 +113,7 @@ struct CMPUChunkHandler : ChunkHandler {
 		int i = 0;
 		CargoMonitorMap::const_iterator iter = _cargo_pickups.begin();
 		while (iter != _cargo_pickups.end()) {
-			storage.number = iter->first;
+			storage.number = CargoMonitorForSave(iter->first);
 			storage.amount = iter->second;
 
 			SlSetArrayIndex(i);
@@ -126,6 +137,9 @@ struct CMPUChunkHandler : ChunkHandler {
 			SlObject(&storage, slt);
 
 			if (fix) storage.number = FixupCargoMonitor(storage.number);
+			if (SlXvIsFeatureMissing(XSLFI_COMPANIES_240)) {
+				storage.number = (storage.number & 0x1FFFF) | (GB(storage.number, 19, 6) << 18) | (GB(storage.number, 25, 4) << 24);
+			}
 
 			std::pair<CargoMonitorID, uint32_t> p(storage.number, storage.amount);
 			_cargo_pickups.insert(p);

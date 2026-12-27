@@ -9,6 +9,7 @@
 
 #include "stdafx.h"
 #include "company_base.h"
+#include "company_colour.h"
 #include "company_cmd.h"
 #include "company_func.h"
 #include "company_gui.h"
@@ -190,7 +191,7 @@ void SetLocalCompany(CompanyID new_company)
 ExtendedTextColour GetDrawStringCompanyColour(CompanyID company)
 {
 	if (!Company::IsValidID(company)) return ExtendedTextColour{GetColourGradient(Colours::White, Shade::Normal)};
-	return ExtendedTextColour{GetColourGradient(_company_colours[company], Shade::Normal)};
+	return ExtendedTextColour{GetCompanyPixelColour(company, Shade::Normal)};
 }
 
 /**
@@ -200,7 +201,7 @@ ExtendedTextColour GetDrawStringCompanyColour(CompanyID company)
  */
 PaletteID GetCompanyPalette(CompanyID company)
 {
-	return GetColourPalette(_company_colours[company]);
+	return GetCompanyRGBPalette(GetColourPalette(_company_colours[company]), company);
 }
 
 /**
@@ -572,6 +573,13 @@ static Colours GenerateCompanyColour()
 		return _colour_sort[a] > _colour_sort[b];
 	});
 
+	EnumIndexArray<uint, Colours, Colours::End> usage{};
+	for (const Company *c : Company::Iterate()) ++usage[c->colour];
+	const uint min_usage = *std::min_element(usage.begin(), usage.end());
+	if (min_usage > 0) {
+		for (Colours colour : colours) if (usage[colour] == min_usage) return colour;
+	}
+
 	/* Move the colours that look similar to each company's colour to the side */
 	for (const Company *c : Company::Iterate()) {
 		/* This company's colour is not available at all. */
@@ -799,8 +807,9 @@ static void HandleBankruptcyTakeover(Company *c)
 	 * Timeout is a quarter (3 months of 30 days) divided over the
 	 * number of companies. The minimum number of days in a quarter
 	 * is 90: 31 in January, 28 in February and 31 in March.
-	 * Note that the company going bankrupt can't buy itself. */
-	static const int TAKE_OVER_TIMEOUT = 3 * 30 * DAY_TICKS / (MAX_COMPANIES - 1);
+	 * Note that the company going bankrupt can't buy itself.
+	 * With few companies each one keeps the time it has with 15 company slots. */
+	const int take_over_timeout = 3 * 30 * DAY_TICKS / std::max<int>(LEGACY_MAX_COMPANIES - 1, static_cast<int>(Company::GetNumItems()) - 1);
 
 	assert(c->bankrupt_asked.Any());
 
@@ -817,7 +826,7 @@ static void HandleBankruptcyTakeover(Company *c)
 			Command<Commands::DeclineBuyCompany>::Post(c->index);
 			cur_company.Restore();
 		}
-		c->bankrupt_timeout -= MAX_COMPANIES;
+		c->bankrupt_timeout--;
 		if (c->bankrupt_timeout > 0) return;
 		c->bankrupt_timeout = 0;
 
@@ -825,7 +834,7 @@ static void HandleBankruptcyTakeover(Company *c)
 	}
 
 	/* Did we ask everyone for bankruptcy? If so, bail out. */
-	if (c->bankrupt_asked.All()) return;
+	if (c->bankrupt_asked.All() && !(c->bankrupt_flags & CBRF_SALE_ONLY)) return;
 
 	Company *best = nullptr;
 	int32_t best_performance = -1;
@@ -856,7 +865,7 @@ static void HandleBankruptcyTakeover(Company *c)
 	c->bankrupt_asked.Set(best->index);
 	c->bankrupt_last_asked = best->index;
 
-	c->bankrupt_timeout = TAKE_OVER_TIMEOUT;
+	c->bankrupt_timeout = take_over_timeout;
 
 	AI::NewEvent(best->index, new ScriptEventCompanyAskMerger(c->index, c->bankrupt_value));
 	if (IsInteractiveCompany(best->index)) {
@@ -875,11 +884,10 @@ void OnTick_Companies(bool main_tick)
 	if (_game_mode == GameMode::Editor) return;
 
 	if (main_tick) {
-		Company *c = Company::GetIfValid(_cur_company_tick_index);
-		if (c != nullptr) {
-			if (c->bankrupt_asked.Any()) HandleBankruptcyTakeover(c);
+		/* Count down the time the asked company has left to answer. */
+		for (Company *c : Company::Iterate()) {
+			if (c->bankrupt_asked.Any() && c->bankrupt_timeout != 0) HandleBankruptcyTakeover(c);
 		}
-		_cur_company_tick_index = (_cur_company_tick_index + 1) % MAX_COMPANIES;
 	}
 	for (Company *c : Company::Iterate()) {
 		if (c->name_1 != 0) GenerateCompanyName(c);
@@ -1263,6 +1271,38 @@ void UpdateCompanyLiveries(Company *c)
 	UpdateCompanyGroupLiveries(c);
 }
 
+/** Refresh every display/cache derived from a company livery. */
+static void CompanyColourChanged(Company *c)
+{
+	ResetVehicleColourMap();
+	InvalidateTemplateReplacementImages();
+	MarkWholeScreenDirty();
+
+	/* All graph related to companies use the company colour. */
+	InvalidateWindowData(WindowClass::IncomeGraph, 0);
+	InvalidateWindowData(WindowClass::OperatingProfitGraph, 0);
+	InvalidateWindowData(WindowClass::DeliveredCargoGraph, 0);
+	InvalidateWindowData(WindowClass::PerformanceGraph, 0);
+	InvalidateWindowData(WindowClass::CompanyValueGraph, 0);
+	InvalidateWindowData(WindowClass::LinkGraphLegend, 0);
+	/* The smallmap owner view also stores the company colours. */
+	BuildOwnerLegend();
+	InvalidateWindowData(WindowClass::SmallMap, 0, 1);
+
+	extern void MarkAllViewportMapLandscapesDirty();
+	MarkAllViewportMapLandscapesDirty();
+
+	/* Company colour data is indirectly cached. */
+	for (Vehicle *v : Vehicle::Iterate()) {
+		if (v->owner == _current_company) {
+			v->InvalidateNewGRFCache();
+			v->InvalidateImageCache();
+		}
+	}
+
+	UpdateObjectColours(c);
+}
+
 /**
  * Change the company's company-colour
  * @param flags operation to perform
@@ -1280,14 +1320,9 @@ CommandCost CmdSetCompanyColour(DoCommandFlags flags, LiveryScheme scheme, bool 
 
 	Company *c = Company::Get(_current_company);
 
-	/* Ensure no two companies have the same primary colour */
-	if (scheme == LiveryScheme::Default && primary) {
-		for (const Company *cc : Company::Iterate()) {
-			if (cc != c && cc->colour == colour) return CMD_ERROR;
-		}
-	}
 
 	if (flags.Test(DoCommandFlag::Execute)) {
+		if (scheme == LiveryScheme::Default) (primary ? c->colour_rgb : c->colour2_rgb) = COMPANY_RGB_DEFAULT;
 		if (primary) {
 			if (scheme != LiveryScheme::Default) c->livery[scheme].in_use.Set(Livery::Flag::Primary, colour != Colours::Invalid);
 			if (colour == Colours::Invalid) colour = c->livery[LiveryScheme::Default].colour1;
@@ -1326,33 +1361,19 @@ CommandCost CmdSetCompanyColour(DoCommandFlags flags, LiveryScheme scheme, bool 
 			}
 		}
 
-		ResetVehicleColourMap();
-		InvalidateTemplateReplacementImages();
-		MarkWholeScreenDirty();
+		CompanyColourChanged(c);
+	}
+	return CommandCost();
+}
 
-		/* All graph related to companies use the company colour. */
-		InvalidateWindowData(WindowClass::IncomeGraph, 0);
-		InvalidateWindowData(WindowClass::OperatingProfitGraph, 0);
-		InvalidateWindowData(WindowClass::DeliveredCargoGraph, 0);
-		InvalidateWindowData(WindowClass::PerformanceGraph, 0);
-		InvalidateWindowData(WindowClass::CompanyValueGraph, 0);
-		InvalidateWindowData(WindowClass::LinkGraphLegend, 0);
-		/* The smallmap owner view also stores the company colours. */
-		BuildOwnerLegend();
-		InvalidateWindowData(WindowClass::SmallMap, 0, 1);
-
-		extern void MarkAllViewportMapLandscapesDirty();
-		MarkAllViewportMapLandscapesDirty();
-
-		/* Company colour data is indirectly cached. */
-		for (Vehicle *v : Vehicle::Iterate()) {
-			if (v->owner == _current_company) {
-				v->InvalidateNewGRFCache();
-				v->InvalidateImageCache();
-			}
-		}
-
-		UpdateObjectColours(c);
+/** Set a primary or secondary RGB override; UINT32_MAX restores the standard palette. */
+CommandCost CmdSetCompanyRGBColour(DoCommandFlags flags, bool primary, uint32_t rgb)
+{
+	if (rgb > 0xFFFFFF && rgb != COMPANY_RGB_DEFAULT) return CMD_ERROR;
+	if (flags.Test(DoCommandFlag::Execute)) {
+		Company *c = Company::Get(_current_company);
+		(primary ? c->colour_rgb : c->colour2_rgb) = rgb;
+		CompanyColourChanged(c);
 	}
 	return CommandCost();
 }

@@ -51,17 +51,37 @@ struct VehicleListIdentifier {
 
 	static VehicleType UnPackVehicleType(uint32_t data)
 	{
-		return (VehicleType)GB(data, 26, 2);
+		VehicleListIdentifier identifier;
+		return identifier.UnpackIfValid(data) ? identifier.vtype : VehicleType::Invalid;
 	}
 
 	using WindowNumber = int32_t;
 	WindowNumber ToWindowNumber() const { return (WindowNumber)this->Pack(); }
 
 	template <typename T>
-	void Serialise(T &&buffer) const { buffer.Send_uint32(this->Pack()); }
+	void Serialise(T &&buffer) const
+	{
+		buffer.Send_uint32(this->index);
+		buffer.Send_uint8(this->company.base());
+		buffer.Send_uint8(to_underlying(this->type));
+		buffer.Send_uint8(to_underlying(this->vtype));
+	}
 
+	/* Commands are decoded before they are run, so this must not look at the game state. */
 	template <typename T, typename V>
-	bool Deserialise(T &buffer, V &&default_string_validation) { return this->UnpackIfValid(buffer.Recv_uint32()); }
+	bool Deserialise(T &buffer, V &&default_string_validation)
+	{
+		this->index = buffer.Recv_uint32();
+		this->company = CompanyID(buffer.Recv_uint8());
+		this->type = static_cast<VehicleListType>(buffer.Recv_uint8());
+		this->vtype = static_cast<VehicleType>(buffer.Recv_uint8());
+		const bool valid = this->type < VehicleListType::End && (this->company < MAX_COMPANIES || this->company == OWNER_NONE);
+		if (!valid) {
+			this->type = VehicleListType::End;
+			this->vtype = VehicleType::Invalid;
+		}
+		return valid;
+	}
 
 	void fmt_format_value(struct format_target &output) const;
 

@@ -1557,7 +1557,7 @@ struct GameOptionsWindow : Window {
 			case WID_GO_AUTOSAVE_DROPDOWN: // Autosave options
 				if (index == 5) {
 					this->current_query_text_item = QueryTextItem::AutosaveCustomRealTimeMinutes;
-					ShowQueryString(GetString(STR_JUST_INT, _settings_client.gui.autosave_interval), STR_GAME_OPTIONS_AUTOSAVE_MINUTES_QUERY_CAPT, 4, this, CS_NUMERAL, QueryStringFlag::AcceptUnchanged);
+					ShowQueryString(GetString(STR_JUST_INT, _settings_client.gui.autosave_interval), STR_GAME_OPTIONS_AUTOSAVE_MINUTES_QUERY_CAPT, 5, this, CS_NUMERAL, QueryStringFlag::AcceptUnchanged);
 				} else {
 					_settings_client.gui.autosave_interval = _autosave_dropdown_to_minutes[index];
 					ChangeAutosaveFrequency(false);

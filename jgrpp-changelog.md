@@ -2,6 +2,98 @@
 
 * * *
 
+### TJPP 0.1.0 (2026-12-28)
+Based on JGRPP 0.74.0.
+
+* Take up to 240 companies and custom RGB company colours from More Companies 1.0.14.
+* Leave out its Discord integration (dedicated server auto-pause, idle player moves and `discord_*` commands).
+* Keep the JGRPP auxiliary flooding schedule instead of the one from 1.0.10.
+* Add the `save_jgrpp <name> [confirm]` console command, which saves a copy that unmodified JGRPP 0.74.0 can load. This needs every company to be number 15 or lower.
+* Show `OpenTTD TJPP` as the window title.
+* Fix problems with more than 15 companies: typing the number of companies when starting a server, takeover offers expiring early, AI memory cleanup, sales never ending with all 240 companies, and vehicle list commands depending on the receiver's game state.
+* Fix conversion of older savegames: special owners as NewGRFs see them, town-owned trams, ship depot water, scenario signs, plan owners and script randomizers.
+* Fix typing the number of industries and the autosave interval.
+
+The More Companies entries below are its own history, including the parts left out here.
+
+### more-companies 1.0.14
+* Drag with Signal Convert enabled to convert existing signals along the selected track to the selected signal type and variant.
+* Keep the facing direction of each single-facing signal. When a two-sided signal becomes one-sided, keep the side that matches the drag direction.
+* Require More Companies 1.0.14 on both the client and server for multiplayer signal conversion.
+
+### more-companies 1.0.13
+* Add a server game speed control, from 10% to 100% of normal speed. Slowing the server gives every client more time to simulate each tick, so clients on large maps fall behind less.
+* Set it with the `server_game_speed [<percent>]` console command, or `discord_game_speed <request-id> [<percent>]` for the Discord bot. The speed is saved as `network.server_game_speed` and announced to players when it changes.
+* Only the server changes. Clients keep their normal timing and a paused server keeps normal speed, so joining is not slowed down.
+* Keep multiplayer compatibility with More Companies 1.0.10, 1.0.11 and 1.0.12.
+
+### more-companies 1.0.12
+* Verify delayed multiplayer sync checks against the saved checksum for the same simulation tick.
+* Send queued client input before running a catch-up batch and acknowledge confirmed progress more often when the client falls behind.
+* Keep multiplayer compatibility with More Companies 1.0.10 and 1.0.11.
+
+### more-companies 1.0.11
+* Run multiplayer catch-up ticks in shorter batches so clients can draw, process input, and exchange packets while catching up.
+* Queue synchronization checks for their scheduled ticks during catch-up.
+* Prefetch map tiles ahead of the main and auxiliary scans while preserving their visit order and schedule.
+* Skip train viewport work on dedicated servers.
+* Keep multiplayer compatibility with More Companies 1.0.10.
+
+### more-companies 1.0.10
+* Spread auxiliary flooding scans evenly across game ticks on maps with day length factors above 4 to reduce periodic lag on large maps.
+* Require More Companies 1.0.10 on both the client and server so they use the same flooding simulation.
+
+### more-companies 1.0.9
+* Suppress the low-population countdown after an administrative unpause while at least one company player remains active. Restore automatic pausing with `discord_soft_pause`.
+* Report the vote lock, automatic countdown, override, and game pause locks through `discord_pause_status`.
+* Include the current economic day and days until the next quarter in Discord snapshots.
+* Keep multiplayer compatibility with More Companies 1.0.8.
+
+### more-companies 1.0.8
+* Write the full road owner ID when building a level crossing or road depot, including town ownership and companies with IDs above 31.
+* Add dedicated-server `discord_force_pause` and `discord_force_resume` commands for the Discord integration.
+* Require More Companies 1.0.8 on both the client and server so they apply the same ownership update during multiplayer construction.
+
+### more-companies 1.0.7
+* Move company players to spectators after 15 minutes without gameplay, chat, or a company move. Spectators stay connected and do not count toward a Discord resume vote.
+* Pause immediately at zero active company players. With one or two, warn after 15 minutes and pause five minutes later if the count stays below three. Reaching three resets the countdown.
+* Honor Discord resume approval while a separate pause-on-join is active.
+* Include economic year, month, and company RGB colours in Discord snapshots.
+* Fix a console assertion when a player with a custom RGB company colour sends chat.
+* Keep the More Companies 1.0.5 and 1.0.6 multiplayer protocol.
+
+### more-companies 1.0.6
+* Integrate Discord-controlled resume votes and company profit snapshots on dedicated servers.
+* Forward Discord link messages to the admin port and support clearing company passwords, with membership checked when a client ID is provided.
+* Disconnect idle players and spectators after 15 minutes and pause when the server empties.
+* Keep the More Companies 1.0.5 multiplayer protocol for both clients and servers.
+
+### more-companies 1.0.5
+* Update to JGRPP 0.73.5 development commit `258290b013410752d6be3a68f99105816577ef44`, which includes OpenTTD 16.0-beta5 changes.
+* Inherit fixes for 24-hour departure schedules, invalid NewGRF airport layouts, and case-insensitive file extension handling.
+* Integrate upstream blitter and text layout changes with custom RGB company colours.
+
+### more-companies 1.0.4
+* Fix custom RGB company colours in the main viewport's ownership map mode, including terrain shading, station highlights, and ownership-coloured bridges and tunnels.
+* Fix the background behind the company CEO to use the primary RGB colour in the company window, face editor, takeover dialog, and company error portraits.
+* Preserve face features, standard palette colours, and 8-bit fallback colours. Changing the primary RGB colour refreshes the ownership view and portrait immediately.
+* Add ownership rendering regression coverage and verify live RGB changes in software and OpenGL rendering. See docs/more-companies-1.0.4.md.
+
+### more-companies 1.0.3
+* Add an optional minimum cargo fare, retaining a speed premium while protecting long-distance deliveries from excessive age decay. The default is zero, preserving standard payment rules.
+* Base feeder credits on the protected minimum when enabled, reserving the speed premium for final delivery and avoiding age-related negative payments on forward-moving routes.
+* Fix overflow in cargo income calculations for large maps, large cargo packets, inflated payment rates, and signed NewGRF profit callbacks.
+* Guard vehicle recolour maps against unused magenta palette entries while preserving legitimate pink company colours and custom NewGRF mappings.
+* Add cargo-aging, minimum-fare, wide-payment, and livery regression coverage. See docs/more-companies-1.0.3.md for settings and validation.
+
+### more-companies 1.0.2
+* Fix a crash rendering NewGRF custom palettes caused by a flag collision with company RGB palettes (std::terminate called: exception: deque).
+* Preserve company RGB default colours while stripping resolved NewGRF layout flags before rendering.
+
+### more-companies 1.0.1
+* Fix a crash when opening the map of the world caused by incorrectly nested legend widgets.
+* Prevent division by zero when calculating legend rows in narrow world-map windows, including the cargo-flow view.
+
 ### v0.74.0 (2026-12-06)
 * Fix station building catchment area highlight disappearing after building a station part.
 * Fix the remove button state when using rail/road/water build toolbar hotkeys which use the ctrl key (e.g. the polyrail hotkeys).
@@ -20,6 +112,19 @@
 * Fix station catchment increase setting not being applied to the build rail station overlay.
 * Fix click to edit behaviour for label orders.
 * Bump trunk base from commit 12208d12048e747cd5c76bada4c5ddaab573efc4 to commit 141b4e5eecdd8442763b31facfdd3372961bedbf.
+
+### 240-company extension (2026-10-21)
+* Add selectable 24-bit hex company colours for primary and secondary default liveries, with save/load and multiplayer support.
+* Apply RGB colours to OpenGL graph lines, sign and station label frames/text, and company-owned title bars, with readable text contrast.
+* Add scrolling and resizing to company and script league tables.
+* Validate infrastructure-sharing costs, revenue and vehicle profit across all 240 company IDs; ignore public/invalid recipients and preserve debt limits.
+* Support up to 240 companies, including tile, road and tram ownership.
+* Extend company masks, town ratings, engine availability, cargo monitors and vehicle-list identifiers.
+* Support all companies in graphs, multiplayer password updates and saved server passwords.
+* Extend AI performance measurements and the scrolling performance display to all company slots.
+* Add scrolling to company selectors, graph legends, town ratings and minimap legends.
+* Allow companies to share palette colours, choosing the least-used colours for new companies.
+* Mark extended saves and multiplayer revisions to prevent incompatible builds from interpreting the new formats.
 
 ### v0.73.4 (2026-10-12)
 * Fix crash which could occur with some extra-zoom and/or 32bpp NewGRFs/basesets.

@@ -4,7 +4,7 @@ An unofficial fork of [JGR's Patchpack](https://github.com/JGRennison/OpenTTD-pa
 
 - **AI-maintained.** Code and documentation are written and maintained mainly by AI agents.
 - **A personal project.** It is built mainly for my own play. No support or compatibility is promised.
-- **Status:** forked only. No TJPP features are implemented yet.
+- **Status:** up to 240 companies and custom RGB company colours, taken from [More Companies](https://github.com/Tourville-Technologies/OpenTTD-patches) 1.0.14.
 
 Please do not report TJPP problems to OpenTTD or JGRPP.
 Licensed under the GNU GPL v2, like the original ([COPYING.md](COPYING.md)).

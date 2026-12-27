@@ -21,6 +21,8 @@
 #include "../network/network.h"
 #include "../ai/ai_instance.hpp"
 
+#include "../sl/extended_ver_sl.h"
+
 #include "../safeguards.h"
 
 namespace upstream_sl {
@@ -162,7 +164,8 @@ struct AIPLChunkHandler : ChunkHandler {
 	{
 		SlTableHeader(_ai_company_desc);
 
-		for (CompanyID i = CompanyID::Begin(); i < MAX_COMPANIES; ++i) {
+		const uint count = _sl_export_jgrpp ? LEGACY_MAX_COMPANIES : MAX_COMPANIES;
+		for (CompanyID i = CompanyID::Begin(); i < count; ++i) {
 			SlSetArrayIndex(i);
 			SlAutolength(SaveReal_AIPL, i.base());
 		}

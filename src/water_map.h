@@ -376,6 +376,8 @@ inline bool IsDockingTile(TileIndex t)
  */
 inline void MakeShore(TileIndex t, bool rocks = false)
 {
+	_me[t].m9 = 0;
+	_me[t].m10 = 0;
 	SetTileType(t, TileType::Water);
 	SetTileOwner(t, OWNER_WATER);
 	SetWaterClass(t, WaterClass::Sea);
@@ -400,6 +402,8 @@ inline void MakeShore(TileIndex t, bool rocks = false)
  */
 inline void MakeWater(TileIndex t, Owner o, WaterClass wc, uint8_t random_bits, bool rocks = false)
 {
+	_me[t].m9 = 0;
+	_me[t].m10 = 0;
 	SetTileType(t, TileType::Water);
 	SetTileOwner(t, o);
 	SetWaterClass(t, wc);

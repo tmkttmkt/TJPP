@@ -18,6 +18,8 @@
  */
 inline void MakeVoid(TileIndex t)
 {
+	_me[t].m9 = 0;
+	_me[t].m10 = 0;
 	SetTileType(t, TileType::Void);
 	SetTileHeight(t, 0);
 	_m[t].m1 = 0;

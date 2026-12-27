@@ -65,7 +65,7 @@ struct SIGNChunkHandler : ChunkHandler {
 			}
 
 			/* Signs placed in scenario editor shall now be OWNER_DEITY */
-			if (IsSavegameVersionBefore(SaveLoadVersion::ScenarioDeitySigns) && si->owner == OWNER_NONE && SaveLoadFileTypeIsScenario()) {
+			if (IsSavegameVersionBefore(SaveLoadVersion::ScenarioDeitySigns) && ConvertLegacyOwner(si->owner) == OWNER_NONE && SaveLoadFileTypeIsScenario()) {
 				si->owner = OWNER_DEITY;
 			}
 		}

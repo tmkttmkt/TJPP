@@ -31,6 +31,7 @@
 #include "../core/geometry_func.hpp"
 #include "../core/math_func.hpp"
 #include "../gfx_func.h"
+#include "../company_colour.h"
 #include "../debug.h"
 #include "../blitter/factory.hpp"
 #include "../zoom_func.h"
@@ -1318,7 +1319,12 @@ void OpenGLBackend::RenderOglSprite(const OpenGLSprite *gl_sprite, PaletteID pal
 			_glBindBuffer(GL_PIXEL_UNPACK_BUFFER, OpenGLSprite::pal_pbo);
 			_glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
-			_glBufferSubData(GL_PIXEL_UNPACK_BUFFER, 0, 256, GetNonSprite(GB(pal, 0, PALETTE_WIDTH), SpriteType::Recolour));
+			/* RGB company palettes are not sprites; use their base recolour sprite and 8bpp fallback. */
+			const uint8_t *remap = static_cast<const uint8_t *>(GetNonSprite(GB(GetCompanyRGBBasePalette(pal), 0, PALETTE_WIDTH), SpriteType::Recolour));
+			std::array<uint8_t, 256> fallback;
+			std::array<Colour, 256> remap_rgb;
+			if (BuildCompanyRGBRemap(pal, remap, fallback, remap_rgb)) remap = fallback.data();
+			_glBufferSubData(GL_PIXEL_UNPACK_BUFFER, 0, 256, remap);
 			_glTexSubImage1D(GL_TEXTURE_1D, 0, 0, 256, GL_RED, GL_UNSIGNED_BYTE, nullptr);
 
 			_glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);

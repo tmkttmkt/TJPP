@@ -36,6 +36,8 @@
 
 #include "../core/format.hpp"
 
+#include "../sl/jgrpp_export.h"
+
 #include "../safeguards.h"
 
 ScriptStorage::ScriptStorage() = default;
@@ -502,6 +504,8 @@ void ScriptInstance::Save()
 		try {
 			/* We don't want to be interrupted during the save function. */
 			ScriptObject::DisableDoCommandScope disabler{};
+			/* A JGRPP export must not change what the script sees. */
+			JgrppExportSuspendScope live_state;
 			if (!this->engine->CallMethod(*this->instance, "Save", &savedata, MAX_SL_OPS)) {
 				/* The script crashed in the Save function. We can't kill
 				 * it here, but do so in the next script tick. */

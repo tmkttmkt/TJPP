@@ -61,6 +61,7 @@
  */
 
 #include "stdafx.h"
+#include "company_colour.h"
 #include "clear_map.h"
 #include "tree_map.h"
 #include "industry.h"
@@ -163,6 +164,7 @@ struct StringSpriteToDraw {
 	StringID string;
 	uint16_t width;
 	Colours colour;
+	CompanyID company = CompanyID::Invalid(); ///< Actual owner for RGB label frames and text.
 	ViewportStringFlags flags;
 	int32_t x;
 	int32_t y;
@@ -170,12 +172,13 @@ struct StringSpriteToDraw {
 
 	StringSpriteToDraw(int x, int y, ViewportStringFlags flags, uint16_t width) : width(width), flags(flags), x(x), y(y) {}
 
-	void FillDetails(StringID string, uint64_t params_1, uint64_t params_2, Colours colour)
+	void FillDetails(StringID string, uint64_t params_1, uint64_t params_2, Colours colour, CompanyID company = CompanyID::Invalid())
 	{
 		this->string = string;
 		this->params[0] = params_1;
 		this->params[1] = params_2;
 		this->colour = colour;
+		this->company = company;
 	}
 };
 
@@ -2094,7 +2097,7 @@ static void ViewportAddSignStrings(ViewportDrawerDynamic *vdd, DrawPixelInfo *dp
 			} else {
 				colour = _company_colours[si->owner];
 			}
-			str->FillDetails(STR_SIGN_NAME, si->index.base(), 0, colour);
+			str->FillDetails(STR_SIGN_NAME, si->index.base(), 0, colour, Company::IsValidID(si->owner) ? si->owner : CompanyID::Invalid());
 		}
 	}
 }
@@ -2117,10 +2120,11 @@ static void ViewportAddStationStrings(ViewportDrawerDynamic *vdd, DrawPixelInfo 
 		if (str == nullptr) continue;
 
 		Colours colour = (st->owner == OWNER_NONE || !st->IsInUse()) ? Colours::Grey : _company_colours[st->owner];
+		CompanyID company = st->IsInUse() && Company::IsValidID(st->owner) ? st->owner : CompanyID::Invalid();
 		if (Station::IsExpected(st)) { /* Station */
-			str->FillDetails(small ? STR_STATION_NAME : STR_VIEWPORT_STATION, st->index.base(), st->facilities.base(), colour);
+			str->FillDetails(small ? STR_STATION_NAME : STR_VIEWPORT_STATION, st->index.base(), st->facilities.base(), colour, company);
 		} else { /* Waypoint */
-			str->FillDetails(STR_WAYPOINT_NAME, st->index.base(), 0, colour);
+			str->FillDetails(STR_WAYPOINT_NAME, st->index.base(), 0, colour, company);
 		}
 	}
 }
@@ -2596,14 +2600,27 @@ static void ViewportDrawStrings(ViewportDrawerDynamic *vdd, ZoomLevel zoom, cons
 
 		ExtendedTextColour colour{TextColour::White};
 		if (ss.flags.Test(ViewportStringFlag::ColourRect)) {
-			if (ss.colour != Colours::Invalid) DrawFrameRect(x, y, x + w - 1, y + h - 1, ss.colour, {});
+			if (ss.colour != Colours::Invalid) {
+				if (ss.company != CompanyID::Invalid()) {
+					DrawCompanyFrameRect({x, y, x + w - 1, y + h - 1}, ss.company, {});
+				} else {
+					DrawFrameRect(x, y, x + w - 1, y + h - 1, ss.colour, {});
+				}
+			}
 			colour = TextColour::Black;
+			if (ss.company != CompanyID::Invalid()) {
+				PixelColour background = GetCompanyPixelColour(ss.company, Shade::Light);
+				if (background.rgb != 0) colour = GetContrastColour(background);
+			}
 		} else if (ss.flags.Test(ViewportStringFlag::TransparentRect)) {
 			DrawFrameRect(x, y, x + w - 1, y + h - 1, ss.colour, FrameFlag::Transparent);
 		}
 
 		if (ss.flags.Test(ViewportStringFlag::TextColour)) {
-			if (ss.colour != Colours::Invalid) colour = ExtendedTextColour{GetColourGradient(ss.colour, Shade::Lighter)};
+			if (ss.colour != Colours::Invalid) colour = ExtendedTextColour{ss.company != CompanyID::Invalid() ? GetCompanyPixelColour(ss.company, Shade::Lighter) : GetColourGradient(ss.colour, Shade::Lighter)};
+		} else if (ss.flags.Test(ViewportStringFlag::TransparentRect) && ss.company != CompanyID::Invalid()) {
+			PixelColour company_colour = GetCompanyPixelColour(ss.company, Shade::Lighter);
+			if (company_colour.rgb != 0) colour = ExtendedTextColour{company_colour};
 		}
 
 		int left = x + WidgetDimensions::scaled.fullbevel.left;
@@ -3139,7 +3156,12 @@ inline uint8_t SlopifyColour(TileIndex tile, uint32_t colour)
 
 inline PixelColour SlopifyColour(TileIndex tile, PixelColour colour)
 {
-	return PixelColour{SlopifyColour(tile, colour.p)};
+	PixelColour light{_lighten_colour[colour.p]}, dark{_darken_colour[colour.p]};
+	if (colour.rgb != 0) {
+		light.rgb = AdjustBrightness(Colour(colour.rgb), 160).data;
+		dark.rgb = AdjustBrightness(Colour(colour.rgb), 96).data;
+	}
+	return SlopifyColourGeneric<PixelColour>(tile, colour, light, dark, dark, light);
 }
 
 inline uint8_t GetSlopeIndex(TileIndex tile)
@@ -3155,7 +3177,10 @@ static constexpr inline PixelColour ColourFromIndex(uint32_t values, uint8_t col
 static constexpr inline uint8_t UnwrapPixelColour(PixelColour x) { return x.p; }
 static constexpr inline uint8_t UnwrapPixelColour(uint8_t x) { return x; }
 
-#define COL8TO32(x) _cur_palette.palette[UnwrapPixelColour(x)].data
+static inline uint32_t ViewportMapColour32(uint8_t colour) { return _cur_palette.palette[colour].data; }
+static inline uint32_t ViewportMapColour32(PixelColour colour) { return colour.rgb != 0 ? colour.rgb : ViewportMapColour32(colour.p); }
+
+#define COL8TO32(x) ViewportMapColour32(x)
 #define COLOUR_FROM_INDEX(x) ColourFromIndex(x, colour_index)
 #define IS32(x) (is_32bpp ? COL8TO32(x) : UnwrapPixelColour(x))
 
@@ -3495,14 +3520,14 @@ static inline uint32_t ViewportMapGetColourOwner(const TileIndex tile, TileType 
 
 	/* Train stations are sometimes hard to spot.
 	 * So we give the player a hint by mixing his colour with black. */
-	uint32_t colour = _legend_land_owners[_company_to_list_pos[o]].colour.p;
+	PixelColour colour = _legend_land_owners[_company_to_list_pos[o]].colour;
 	if (t != TileType::Station) {
 		if (show_slope) colour = SlopifyColour(tile, colour);
 	} else {
-		if (GetStationType(tile) == StationType::Rail) colour = colour_index & 1 ? colour : PC_BLACK.p;
+		if (GetStationType(tile) == StationType::Rail) colour = colour_index & 1 ? colour : PC_BLACK;
 	}
 	if (is_32bpp) return COL8TO32(colour);
-	return colour;
+	return colour.p;
 }
 
 template <bool is_32bpp, bool show_slope>
@@ -3714,6 +3739,11 @@ uint32_t ViewportMapGetColour(const Viewport * const vp, int x, int y, const uin
 	}
 }
 
+template uint32_t ViewportMapGetColour<true, true>(const Viewport *, int, int, uint8_t);
+template uint32_t ViewportMapGetColour<true, false>(const Viewport *, int, int, uint8_t);
+template uint32_t ViewportMapGetColour<false, true>(const Viewport *, int, int, uint8_t);
+template uint32_t ViewportMapGetColour<false, false>(const Viewport *, int, int, uint8_t);
+
 /* Taken from http://stereopsis.com/doubleblend.html, PixelBlend() is faster than ComposeColourRGBANoCheck() */
 static inline void PixelBlend(uint32_t * const d, const uint32_t s)
 {
@@ -3854,7 +3884,8 @@ static void ViewportMapDrawBridgeTunnel(Viewport * const vp, const TunnelBridgeT
 	PixelColour colour;
 	if (vp->map_type == VPMT_OWNER && _settings_client.gui.use_owner_colour_for_tunnelbridge && o < MAX_COMPANIES) {
 		colour = _legend_land_owners[_company_to_list_pos[o]].colour;
-		colour = PixelColour{is_tunnel ? _darken_colour[colour.p] : _lighten_colour[colour.p]};
+		colour.p = is_tunnel ? _darken_colour[colour.p] : _lighten_colour[colour.p];
+		if (colour.rgb != 0) colour.rgb = AdjustBrightness(Colour(colour.rgb), is_tunnel ? 96 : 160).data;
 	} else if (vp->map_type == VPMT_ROUTES && IsTileType(tile, TileType::TunnelBridge)) {
 		switch (GetTunnelBridgeTransportType(tile)) {
 			case TransportType::Water:

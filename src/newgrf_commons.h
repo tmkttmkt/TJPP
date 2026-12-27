@@ -20,6 +20,17 @@
 #include "core/bitmath_func.hpp"
 #include <vector>
 
+/**
+ * Owner as NewGRFs know it: 0x0F town, 0x10 none, 0x11 water, 0x12 deity.
+ * Companies from the 16th onwards are moved past these values.
+ */
+inline uint8_t GetNewGRFOwner(Owner owner)
+{
+	if (owner >= OWNER_TOWN) return ToLegacyOwner(owner).base();
+	if (owner >= LEGACY_MAX_COMPANIES) return owner.base() + 4;
+	return owner.base();
+}
+
 struct GRFFile;
 
 /** Context for tile accesses */

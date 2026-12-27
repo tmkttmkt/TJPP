@@ -10,6 +10,8 @@
 #include "../stdafx.h"
 #include "../script/api/script_object.hpp"
 #include "saveload.h"
+#include "../sl/extended_ver_sl.h"
+
 #include "../safeguards.h"
 
 namespace upstream_sl {
@@ -28,7 +30,8 @@ struct SRNDChunkHandler : ChunkHandler {
 		SlTableHeader(_randomizer_desc);
 
 		for (Owner owner = OWNER_BEGIN; owner < OWNER_END; ++owner) {
-			SlSetArrayIndex(owner);
+			if (_sl_export_jgrpp && owner >= LEGACY_MAX_COMPANIES && owner < OWNER_TOWN) continue;
+			SlSetArrayIndex(_sl_export_jgrpp ? ToLegacyOwner(owner) : owner);
 			SlObject(&ScriptObject::GetRandomizer(owner), _randomizer_desc);
 		}
 	}
@@ -37,8 +40,12 @@ struct SRNDChunkHandler : ChunkHandler {
 	{
 		SlTableHeader(_randomizer_desc);
 
-		Owner index;
-		while ((index = (Owner)SlIterateArray()) != (Owner)-1) {
+		int array_index;
+		while ((array_index = SlIterateArray()) != -1) {
+			if (array_index >= OWNER_END.base()) SlErrorCorrupt("Invalid script randomizer owner");
+			Owner index(static_cast<uint8_t>(array_index));
+			/* Older savegames number the town, none, water and deity owners from 15 upwards. */
+			if (SlXvIsFeatureMissing(XSLFI_COMPANIES_240)) index = ConvertLegacyOwner(index);
 			SlObject(&ScriptObject::GetRandomizer(index), _randomizer_desc);
 		}
 	}

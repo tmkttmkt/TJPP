@@ -1053,7 +1053,7 @@ struct GenerateLandscapeWindow : public Window {
 			case WID_GL_INDUSTRY_PULLDOWN:
 				if (static_cast<IndustryDensity>(index) == IndustryDensity::Custom) {
 					this->widget_id = widget;
-					ShowQueryString(GetString(STR_JUST_INT, _settings_newgame.game_creation.custom_industry_number), STR_MAPGEN_NUMBER_OF_INDUSTRIES, 5, this, CS_NUMERAL, {});
+					ShowQueryString(GetString(STR_JUST_INT, _settings_newgame.game_creation.custom_industry_number), STR_MAPGEN_NUMBER_OF_INDUSTRIES, 6, this, CS_NUMERAL, {});
 				}
 				_settings_newgame.difficulty.industry_density = static_cast<IndustryDensity>(index);
 				break;

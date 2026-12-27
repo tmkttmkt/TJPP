@@ -323,7 +323,8 @@ static void Save_TRRB()
 {
 	SaveLoadTableData slt = SlTableHeader(_trace_restrict_backup_desc);
 
-	for (CompanyID cid = CompanyID::Begin(); cid.base() < _tracerestrict_backups.size(); ++cid) {
+	const size_t count = _sl_export_jgrpp ? LEGACY_MAX_COMPANIES : _tracerestrict_backups.size();
+	for (CompanyID cid = CompanyID::Begin(); cid.base() < count; ++cid) {
 		SlSetArrayIndex(cid);
 		SlObjectSaveFiltered(&_tracerestrict_backups[cid], slt);
 	}

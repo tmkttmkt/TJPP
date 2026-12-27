@@ -15,6 +15,8 @@ add_files(
     engine_sl.cpp
     extended_ver_sl.cpp
     extended_ver_sl.h
+    jgrpp_export.cpp
+    jgrpp_export.h
     game_sl.cpp
     gamelog_sl.cpp
     goal_sl.cpp

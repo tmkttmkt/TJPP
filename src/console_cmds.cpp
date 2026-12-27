@@ -30,6 +30,7 @@
 #include "fontcache.h"
 #include "screenshot.h"
 #include "genworld.h"
+#include "gfx_func.h"
 #include "string_func.h"
 #include "strings_func.h"
 #include "viewport_func.h"
@@ -72,6 +73,7 @@
 #include "roadstop_base.h"
 #include "core/backup_type.hpp"
 #include "company_cmd.h"
+#include "company_colour.h"
 #include "misc_cmd.h"
 #include "order_backup.h"
 #include "cheat_func.h"
@@ -87,6 +89,12 @@
 #endif /* WITH_ZLIB */
 
 #include "table/strings.h"
+
+#include "group.h"
+
+#include "palette_func.h"
+
+#include "sl/jgrpp_export.h"
 
 #include "safeguards.h"
 
@@ -533,6 +541,50 @@ static bool ConSave(std::span<std::string_view> argv)
 	return false;
 }
 
+/** Save a copy of the game for unmodified JGRPP 0.74.0. @copydoc IConsoleCmdProc */
+static bool ConSaveJgrpp(std::span<std::string_view> argv)
+{
+	if (argv.empty()) {
+		IConsolePrint(CC_HELP, "Save the game for JGRPP 0.74.0. Usage: 'save_jgrpp <filename> [confirm]'.");
+		IConsolePrint(CC_HELP, "Only possible while every company number is {} or lower.", LEGACY_MAX_COMPANIES);
+		IConsolePrint(CC_HELP, "RGB and shared company colours are replaced by standard colours, which needs 'confirm'.");
+		return true;
+	}
+
+	if (argv.size() != 2 && !(argv.size() == 3 && argv[2] == "confirm")) return false;
+
+	for (const Company *c : Company::Iterate()) {
+		if (c->index >= LEGACY_MAX_COMPANIES) {
+			IConsolePrint(CC_ERROR, "Company #{} does not fit in JGRPP 0.74.0, which only has companies 1 to {}.", c->index + 1, LEGACY_MAX_COMPANIES);
+			return true;
+		}
+	}
+
+	const std::vector<JgrppColourAssignment> assignments = AssignJgrppCompanyColours();
+	for (const JgrppColourAssignment &a : assignments) {
+		const std::string name = GetString(STR_COLOUR_DARK_BLUE + to_underlying(a.colour));
+		if (a.rgb == COMPANY_RGB_DEFAULT) {
+			IConsolePrint(CC_WARNING, "Company #{} shares its colour with another company and will be saved as {}.", a.company + 1, name);
+		} else {
+			IConsolePrint(CC_WARNING, "Company #{} {} colour #{:06X} will be saved as {}.", a.company + 1, a.primary ? "primary" : "secondary", a.rgb, name);
+		}
+	}
+	if (!assignments.empty() && argv.size() != 3) {
+		IConsolePrint(CC_WARNING, "Nothing saved. To accept these colours, run: save_jgrpp {} confirm", argv[1]);
+		return true;
+	}
+
+	std::string filename = fmt::format("{}.sav", argv[1]);
+	const SaveLoadResult result = SaveJgrppCompatible(filename, assignments);
+
+	if (result != SaveLoadResult::Ok) {
+		IConsolePrint(CC_ERROR, "Saving map failed.");
+	} else {
+		IConsolePrint(CC_INFO, "Map for JGRPP 0.74.0 successfully saved to '{}'.", filename);
+	}
+	return true;
+}
+
 /**
  * Explicitly save the configuration.
  * @copydoc IConsoleCmdProc
@@ -925,6 +977,32 @@ static bool ConBanList(std::span<std::string_view> argv)
 		i++;
 	}
 
+	return true;
+}
+
+/** Show or change how fast the network server runs the game. @copydoc IConsoleCmdProc */
+static bool ConServerGameSpeed(std::span<std::string_view> argv)
+{
+	const auto [min, max] = NetworkServerGameSpeedRange();
+
+	if (argv.empty()) {
+		IConsolePrint(CC_HELP, "Show or change how fast the server runs the game, in percent of normal speed. Usage: 'server_game_speed [<percent>]'.");
+		IConsolePrint(CC_HELP, "A lower speed gives every client more time to simulate each tick. Allowed range: {} to {}.", min, max);
+		return true;
+	}
+
+	if (argv.size() > 2) return false;
+
+	if (argv.size() == 2) {
+		const auto percent = ParseInteger<int32_t>(argv[1]);
+		if (!percent.has_value() || !NetworkServerSetGameSpeed(*percent)) {
+			IConsolePrint(CC_ERROR, "Game speed must be a whole number from {} to {}.", min, max);
+			return true;
+		}
+	}
+
+	const uint speed = _settings_client.network.server_game_speed;
+	IConsolePrint(CC_DEFAULT, "Server game speed: {}% of normal ({} ms per tick).", speed, MILLISECONDS_PER_TICK * 100 / speed);
 	return true;
 }
 
@@ -2344,6 +2422,40 @@ static bool ConSayClient(std::span<std::string_view> argv)
 		NetworkServerSendChat(NetworkAction::ChatClient, NetworkChatDestinationType::Client, to_underlying(*client_id), argv[2], ClientID::Server, from_admin);
 	}
 
+	return true;
+}
+
+/** Query/set exact company colours, including from dedicated-server RCON. */
+static bool ConCompanyColourHex(std::span<std::string_view> argv)
+{
+	if (argv.empty()) {
+		IConsolePrint(CC_HELP, "Usage: company_colour_hex <company-no> [primary|secondary <RRGGBB|default>]. Company numbers are 1..240.");
+		return true;
+	}
+	if (argv.size() != 2 && argv.size() != 4) return false;
+	auto id = ParseCompanyID(argv[1]);
+	Company *c = id.has_value() ? Company::GetIfValid(*id) : nullptr;
+	if (c == nullptr) {
+		IConsolePrint(CC_ERROR, "Invalid company number.");
+		return true;
+	}
+	if (argv.size() == 2) {
+		auto colour = [](uint32_t rgb) { return rgb == COMPANY_RGB_DEFAULT ? std::string("default") : fmt::format("#{:06X}", rgb); };
+		IConsolePrint(CC_DEFAULT, "Company {}: primary {}, secondary {}", c->index.base() + 1, colour(c->colour_rgb), colour(c->colour2_rgb));
+		return true;
+	}
+	if (_networking && !_network_server && c->index != _local_company) {
+		IConsolePrint(CC_ERROR, "Only the server can change another company's colours.");
+		return true;
+	}
+	if (argv[2] != "primary" && argv[2] != "secondary") return false;
+	auto rgb = argv[3] == "default" ? std::optional<uint32_t>(COMPANY_RGB_DEFAULT) : ParseCompanyRGBColour(argv[3]);
+	if (!rgb.has_value()) {
+		IConsolePrint(CC_ERROR, "Expected six hexadecimal digits (optionally #RRGGBB), or default.");
+		return true;
+	}
+	AutoRestoreBackup company(_current_company, c->index);
+	Command<Commands::SetCompanyRGBColour>::Post(argv[2] == "primary", *rgb);
 	return true;
 }
 
@@ -4488,6 +4600,7 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("load_heightmap",          ConLoadHeightmap);
 	IConsole::CmdRegister("rm",                      ConRemove);
 	IConsole::CmdRegister("save",                    ConSave);
+	IConsole::CmdRegister("save_jgrpp",              ConSaveJgrpp);
 	IConsole::CmdRegister("saveconfig",              ConSaveConfig);
 	IConsole::CmdRegister("ls",                      ConListFiles);
 	IConsole::CmdRegister("list_saves",              ConListFiles);
@@ -4543,6 +4656,7 @@ void IConsoleStdLibRegister()
 
 	IConsole::CmdRegister("connect",                 ConNetworkConnect,   ConHookClientOnly);
 	IConsole::CmdRegister("clients",                 ConNetworkClients,   ConHookNeedNetwork);
+	IConsole::CmdRegister("server_game_speed",       ConServerGameSpeed,  ConHookServerOnly);
 	IConsole::CmdRegister("status",                  ConStatus,           ConHookServerOnly);
 	IConsole::CmdRegister("server_info",             ConServerInfo,       ConHookServerOnly);
 	IConsole::AliasRegister("info",                  "server_info");
@@ -4570,6 +4684,7 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("authorized_key",          ConNetworkAuthorizedKey, ConHookServerOnly);
 	IConsole::AliasRegister("ak", "authorized_key %+");
 
+	IConsole::CmdRegister("company_colour_hex",      ConCompanyColourHex);
 	IConsole::CmdRegister("company_pw",              ConCompanyPassword,  ConHookNeedNetwork);
 	IConsole::AliasRegister("company_password",      "company_pw %+");
 	IConsole::CmdRegister("company_pw_hash",         ConCompanyPasswordHash, ConHookServerOnly);

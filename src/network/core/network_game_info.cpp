@@ -58,11 +58,12 @@ std::string_view GetNetworkRevisionString()
 		/* Build for debugging that sends the first part of the seed every frame, practically syncing every frame. */
 		network_revision = fmt::format("dbg_sync-{}", _openttd_revision);
 #endif
-		if (_openttd_revision_tagged) {
-			/* Tagged; do not mangle further, though ensure it's not too long. */
-			if (network_revision.size() >= NETWORK_REVISION_LENGTH) network_revision.resize(NETWORK_REVISION_LENGTH - 1);
-		} else {
-			/* Not tagged; add the githash suffix while ensuring the string does not become too long. */
+		/* Marks builds whose protocol differs from standard JGRPP, and needs room of its own. */
+		static constexpr std::string_view protocol_suffix = "-c240rgb";
+		const size_t max_length = NETWORK_REVISION_LENGTH - 1 - protocol_suffix.size();
+
+		if (!_openttd_revision_tagged || network_revision.size() > max_length) {
+			/* Add the githash suffix while ensuring the string does not become too long. */
 			assert(_openttd_revision_modified < 3);
 			std::string githash_suffix = fmt::format("-{}{}", "gum"[_openttd_revision_modified], _openttd_revision_hash);
 			if (githash_suffix.size() > GITHASH_SUFFIX_LEN) githash_suffix.resize(GITHASH_SUFFIX_LEN);
@@ -70,11 +71,12 @@ std::string_view GetNetworkRevisionString()
 			/* Where did the hash start in the original string? Overwrite from that position, unless that would create a too long string. */
 			size_t hash_end = network_revision.find_last_of('-');
 			if (hash_end == std::string::npos) hash_end = network_revision.size();
-			if (hash_end + githash_suffix.size() >= NETWORK_REVISION_LENGTH) hash_end = NETWORK_REVISION_LENGTH - githash_suffix.size() - 1;
+			hash_end = std::min(hash_end, max_length - githash_suffix.size());
 
 			/* Replace the git hash in revision string. */
 			network_revision.replace(hash_end, std::string::npos, githash_suffix);
 		}
+		network_revision += protocol_suffix;
 		assert(network_revision.size() < NETWORK_REVISION_LENGTH); // size does not include terminator, constant does, hence strictly less than
 		Debug(net, 3, "Network revision name: {}", network_revision);
 	}
@@ -104,6 +106,10 @@ bool IsNetworkCompatibleVersion(std::string_view other, bool extended)
 {
 	std::string_view our_revision = GetNetworkRevisionString();
 	if (our_revision == other) return true;
+	/* The company mask packet and owner IDs differ from standard JGRPP. */
+	if (!other.ends_with("-c240rgb")) return false;
+	other.remove_suffix(8);
+	our_revision.remove_suffix(8);
 
 	/* If this version is tagged, then the revision string must be a complete match,
 	 * since there is no git hash suffix in it.

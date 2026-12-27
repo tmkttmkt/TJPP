@@ -253,6 +253,8 @@ inline void SetFence(TileIndex t, DiagDirection side, uint h)
  */
 inline void MakeClear(TileIndex t, ClearGround g, uint density)
 {
+	_me[t].m9 = 0;
+	_me[t].m10 = 0;
 	SetTileType(t, TileType::Clear);
 	_m[t].m1 = 0;
 	SetTileOwner(t, OWNER_NONE);

@@ -222,5 +222,5 @@ void VideoDriver::InvalidateGameOptionsWindow()
  */
 /* static */ std::string VideoDriver::GetCaption()
 {
-	return fmt::format("OpenTTD {}", _openttd_revision);
+	return "OpenTTD TJPP";
 }

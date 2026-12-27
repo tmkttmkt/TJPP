@@ -590,6 +590,7 @@ struct NetworkSettings {
 	uint16_t      max_password_time;                      ///< maximum amount of time, in game ticks, a client may take to enter the password
 	uint16_t      max_lag_time;                           ///< maximum amount of time, in game ticks, a client may be lagging behind the server
 	bool        pause_on_join;                            ///< pause the game when people join
+	uint8_t     server_game_speed;                        ///< speed at which a network server runs the game, in percent of normal speed
 	uint16_t      server_port;                            ///< port the server listens on
 	uint16_t      server_admin_port;                      ///< port the server listens on for the admin network
 	bool        server_admin_chat;                        ///< allow private chat for the server to be distributed to the admin network
@@ -936,6 +937,7 @@ struct EconomySettings {
 	CargoScalingMode town_cargo_scale_mode;  ///< scaling mode for town cargo.
 	CargoScalingMode industry_cargo_scale_mode; ///< industry mode for town cargo.
 	uint8_t  cargo_aging_rate;               ///< scale the delivery time factor of cargo delivery payments by this percentage.
+	uint8_t  cargo_payment_floor;            ///< minimum ordinary cargo fare as a percentage of the fresh fare; zero preserves standard rules.
 	uint8_t  day_length_factor;              ///< factor which the length of day is multiplied
 	uint16_t random_road_reconstruction;     ///< chance out of 1000 per tile loop for towns to start random road re-construction
 	bool     disable_inflation_newgrf_flag;  ///< Disable NewGRF inflation flag

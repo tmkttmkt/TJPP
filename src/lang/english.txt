@@ -1577,6 +1577,12 @@ STR_CONFIG_SETTING_CARGO_AGING_RATE_VALUE                       :{NUM}%
 ###setting-zero-is-special
 STR_CONFIG_SETTING_CARGO_AGING_RATE_ZERO                        :No decay
 
+STR_CONFIG_SETTING_CARGO_PAYMENT_FLOOR                          :Minimum cargo fare: {STRING2}
+STR_CONFIG_SETTING_CARGO_PAYMENT_FLOOR_HELPTEXT                  :Keep ordinary cargo fares above this percentage of their fresh value. Faster service still earns more. Transfer credits use the guaranteed minimum fare, leaving the speed bonus for final delivery. NewGRF profit callbacks retain their own rules.
+STR_CONFIG_SETTING_CARGO_PAYMENT_FLOOR_VALUE                     :{NUM}% of fresh fare
+###setting-zero-is-special
+STR_CONFIG_SETTING_CARGO_PAYMENT_FLOOR_ZERO                      :Standard payment rules
+
 STR_CONFIG_SETTING_AUTORENEW_VEHICLE                            :Autorenew vehicle when it gets old: {STRING2}
 STR_CONFIG_SETTING_AUTORENEW_VEHICLE_HELPTEXT                   :When enabled, a vehicle nearing its end of life gets automatically replaced when the renew conditions are fulfilled
 
@@ -2960,7 +2966,7 @@ STR_BUILD_SIGNAL_ELECTRIC_EXIT_TOOLTIP                          :{BLACK}Exit Sig
 STR_BUILD_SIGNAL_ELECTRIC_COMBO_TOOLTIP                         :{BLACK}Combo Signal (electric){}The combo signal simply acts as both an entry and exit signal. This allows you to build large "trees" of pre-signals
 STR_BUILD_SIGNAL_ELECTRIC_PBS_TOOLTIP                           :{BLACK}Path Signal (electric){}A path signal allows more than one train to enter a signal block at the same time, if the train can reserve a path to a safe stopping point. Standard path signals can be passed from the back side
 STR_BUILD_SIGNAL_ELECTRIC_PBS_OWAY_TOOLTIP                      :{BLACK}One-way Path Signal (electric){}A path signal allows more than one train to enter a signal block at the same time, if the train can reserve a path to a safe stopping point. One-way path signals can't be passed from the back side
-STR_BUILD_SIGNAL_CONVERT_TOOLTIP                                :{BLACK}Signal Convert{}Click an existing signal to convert it to the selected signal type and variant. Ctrl+Click to toggle the existing variant. Also press Shift to show cost estimate only
+STR_BUILD_SIGNAL_CONVERT_TOOLTIP                                :{BLACK}Signal Convert{}Click a signal or drag along track to convert existing signals to the selected type and variant. Dragging keeps each signal's direction. If a two-sided signal needs to become one-sided, it takes the drag direction. Ctrl+Click toggles the existing variant. Shift shows the estimated cost
 STR_BUILD_SIGNAL_DRAG_SIGNALS_DENSITY_TOOLTIP                   :{BLACK}Dragging signal distance
 STR_BUILD_SIGNAL_DRAG_SIGNALS_DENSITY_DECREASE_TOOLTIP          :{BLACK}Decrease dragging signal distance
 STR_BUILD_SIGNAL_DRAG_SIGNALS_DENSITY_INCREASE_TOOLTIP          :{BLACK}Increase dragging signal distance
@@ -6074,3 +6080,10 @@ STR_BADGE_CONFIG_FILTERS                                        :{WHITE}Badge Fi
 STR_BADGE_CONFIG_PREVIEW                                        :Preview Image
 STR_BADGE_CONFIG_NAME                                           :Name
 STR_BADGE_FILTER_ANY_LABEL                                      :Any {STRING}
+
+STR_COMPANY_RGB_PRIMARY                                         :Primary hex colour
+STR_COMPANY_RGB_SECONDARY                                       :Secondary hex colour
+STR_COMPANY_RGB_TOOLTIP                                         :Enter a 24-bit company colour as #RRGGBB. Leave empty to restore the standard palette. Applies to the default company livery and vehicles using its colours
+STR_COMPANY_RGB_CAPTION                                         :Company colour (#RRGGBB)
+STR_COMPANY_RGB_INVALID                                         :Enter exactly six hexadecimal digits, optionally preceded by #
+

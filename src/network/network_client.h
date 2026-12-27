@@ -12,6 +12,9 @@
 
 #include "network_internal.h"
 
+#include <array>
+#include <deque>
+
 /** Class for handling the client side of the game connection. */
 class ClientNetworkGameSocketHandler : public NetworkGameSocketHandler {
 private:
@@ -20,6 +23,24 @@ private:
 	std::shared_ptr<struct PacketReader> savegame;   ///< Packet reader for reading the savegame.
 	uint8_t token = 0;                               ///< The token we need to send back to the server to prove we're the right client.
 	NetworkSharedSecrets last_rcon_shared_secrets{}; ///< Keys for last rcon (and incoming replies)
+
+	struct SyncCheck {
+		uint32_t frame;
+		uint32_t seed;
+		uint64_t checksum;
+	};
+	struct CompletedSyncFrame {
+		SyncCheck state;
+		EconTime::Date date;
+		EconTime::DateFract date_fract;
+		uint8_t tick_skip_counter;
+	};
+	/* Keep the completed state longer than the maximum server frame lookahead. */
+	std::array<CompletedSyncFrame, 256> completed_sync_frames{};
+	std::deque<SyncCheck> pending_sync_checks;
+	uint32_t last_ack_frame = 0;
+	NetworkRecvStatus QueueSyncCheck(uint32_t frame, Packet &p);
+	bool CheckPendingSync();
 
 	/** Status of the connection with the server. */
 	enum class ServerStatus : uint8_t {
