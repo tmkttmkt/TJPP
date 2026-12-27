@@ -1,3 +1,18 @@
+# TJPP (tmkttmkt's JGRPP Patch Pack)
+
+An unofficial fork of [JGR's Patchpack](https://github.com/JGRennison/OpenTTD-patches) 0.74.0, focused on companies (more of them than the current 15, shares, and related features).
+
+- **AI-maintained.** Code and documentation are written and maintained mainly by AI agents.
+- **A personal project.** It is built mainly for my own play. No support or compatibility is promised.
+- **Status:** forked only. No TJPP features are implemented yet.
+
+Please do not report TJPP problems to OpenTTD or JGRPP.
+Licensed under the GNU GPL v2, like the original ([COPYING.md](COPYING.md)).
+
+---
+
+The JGRPP readme follows.
+
 ## JGR's Patchpack version 0.74.0
 
 This is a collection of features and other modifications applied to [OpenTTD](http://www.openttd.org/).  
