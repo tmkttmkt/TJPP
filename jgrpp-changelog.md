@@ -2,6 +2,19 @@
 
 * * *
 
+### TJPP 0.2.0 (2026-12-29)
+Based on JGRPP 0.74.0. Every player of a multiplayer game needs TJPP 0.2.0.
+
+* Replace the old 25% shares with a share system: every company starts with 10,000 shares and can issue more. Shares are held by companies or by the stock market. A company holding more than half of another one is its parent.
+* Companies start private and trade shares by negotiated offers. A public company also trades with the stock market and can be the target of tender offers. A tender offer taking a company private needs two thirds of the shares.
+* A company sets its target dividend rate and the paid rate moves towards it month by month.
+* The share price comes from the expected yearly profit, the net cash, the vehicles and the shares held, and moves with the economy and with speculation (setting `economy.share_speculation`).
+* The market reacts to the paid dividend rate: it asks up to 10% more when selling, takes more or fewer shares each month, and its price moves more or less.
+* Money leaving a company also pays the stock market its part. Sending money from a company with other shareholders needs the approval of two thirds of the shares held by companies.
+* Add founding subsidiaries. Players of a parent can join its subsidiary, with limits on what they may do there unless the parent owns all of it.
+* Add the company shares window, the stock market window and the `share` console command.
+* Savegames of 0.2.0 cannot be loaded by older versions. Older savegames are converted. `save_jgrpp` still writes a savegame for JGRPP 0.74.0, rounding holdings down to quarters.
+
 ### TJPP 0.1.0 (2026-12-28)
 Based on JGRPP 0.74.0.
 
