@@ -392,8 +392,8 @@ CommandCost CmdGiveMoney(DoCommandFlags flags, Money money, CompanyID dest_compa
 	if (!market.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
 	CommandCost total(ExpensesType::Other, money + *market);
 
-	/* You can only transfer funds that is in excess of your loan */
-	if (c->money - c->current_loan < total.GetCost()) return CommandCost(STR_ERROR_INSUFFICIENT_FUNDS);
+	/* You can only transfer funds that is in excess of your loan, and not the dividends you owe by now. */
+	if (c->money - c->current_loan - GetShareUnpaidDividends(c) < total.GetCost()) return CommandCost(STR_ERROR_INSUFFICIENT_FUNDS);
 
 	if (flags.Test(DoCommandFlag::Execute)) {
 		/* Add money to company */

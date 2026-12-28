@@ -30,7 +30,7 @@ enum class ShareTenderAction : uint8_t {
 };
 
 DEF_CMD_TUPLE_NT (Commands::ShareOfferCreate,  CmdShareOfferCreate,  {}, CommandType::MoneyManagement, CmdDataT<CompanyID, CompanyID, uint32_t, Money>)
-DEF_CMD_TUPLE_NT (Commands::ShareOfferRespond, CmdShareOfferRespond, {}, CommandType::MoneyManagement, CmdDataT<ShareOfferID, ShareOfferAction>)
+DEF_CMD_TUPLE_NT (Commands::ShareOfferRespond, CmdShareOfferRespond, {}, CommandType::MoneyManagement, CmdDataT<ShareOfferID, ShareOfferAction, Money>)
 DEF_CMD_TUPLE_NT (Commands::SharePublish,       CmdSharePublish,       {}, CommandType::MoneyManagement, CmdDataT<uint32_t, Money>)
 DEF_CMD_TUPLE_NT (Commands::ShareMarketTrade,   CmdShareMarketTrade,   {}, CommandType::MoneyManagement, CmdDataT<CompanyID, bool, uint32_t, Money>)
 DEF_CMD_TUPLE_NT (Commands::ShareTenderCreate,  CmdShareTenderCreate,  {}, CommandType::MoneyManagement, CmdDataT<CompanyID, Money, bool>)

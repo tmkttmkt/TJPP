@@ -22,6 +22,7 @@ struct ShareOffer {
 	uint32_t shares = 0;     ///< Number of shares offered.
 	Money price = 0;         ///< Price for all offered shares together.
 	bool approved = false;   ///< The issuing company agreed to the transfer.
+	Money max_payment = 0;   ///< Most the seller pays to the market, which is what it was when the offer was made.
 };
 
 /** A company offering a fixed price per share to everybody holding shares of a public company. */

@@ -22,6 +22,8 @@
 #include "../station_base.h"
 #include "../ship.h"
 
+#include <chrono>
+
 #include "table/strings.h"
 
 #include "../safeguards.h"
@@ -29,6 +31,12 @@
 namespace {
 
 /** A few companies with plenty of money, and share trading enabled. */
+/** Lift the monthly limit of what the market takes; it is tested on its own, so that others can trade large blocks. */
+static void LiftShareIntakeLimit(Company *c)
+{
+	c->share_intake = -(int64_t{1} << 40);
+}
+
 struct ShareTestCompanies {
 	AutoRestoreBackup<EconomySettings> economy{_settings_game.economy, _settings_game.economy};
 	AutoRestoreBackup<CompanyID> current{_current_company, CompanyID(0)};
@@ -43,6 +51,7 @@ struct ShareTestCompanies {
 		for (uint i = 0; i < count; i++) {
 			Company *c = Company::CreateAtIndex(CompanyID(i));
 			c->money = 1000000;
+			LiftShareIntakeLimit(c);
 			this->companies.push_back(c);
 		}
 	}
@@ -81,8 +90,8 @@ CommandCost Trade(uint seller, uint buyer, uint target, uint32_t shares, Money p
 	CommandCost res = RunAs<Commands::ShareOfferCreate>(seller, CompanyID(buyer), CompanyID(target), shares, price);
 	if (res.Failed()) return res;
 	const ShareOfferID id = _share_state.offers.back().id;
-	if (target != seller && target != buyer) RunAs<Commands::ShareOfferRespond>(target, id, ShareOfferAction::Approve);
-	return RunAs<Commands::ShareOfferRespond>(buyer, id, ShareOfferAction::Accept);
+	if (target != seller && target != buyer) RunAs<Commands::ShareOfferRespond>(target, id, ShareOfferAction::Approve, Money{INT64_MAX});
+	return RunAs<Commands::ShareOfferRespond>(buyer, id, ShareOfferAction::Accept, Money{INT64_MAX});
 }
 
 /** Buy or sell without a price limit. */
@@ -125,8 +134,8 @@ TEST_CASE("Shares - offers move shares and money only between the parties", "[sh
 	CHECK(t[0]->shares.Get(t[1]->index) == 0);
 
 	/* Only the buyer may accept. */
-	CHECK(RunAs<Commands::ShareOfferRespond>(2, id, ShareOfferAction::Accept).Failed());
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, id, ShareOfferAction::Accept).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(2, id, ShareOfferAction::Accept, Money{INT64_MAX}).Failed());
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, id, ShareOfferAction::Accept, Money{INT64_MAX}).Succeeded());
 	CHECK(t[0]->shares.Get(t[1]->index) == 3000);
 	CHECK(t[0]->money == 1005000);
 	CHECK(t[1]->money == 995000);
@@ -136,11 +145,11 @@ TEST_CASE("Shares - offers move shares and money only between the parties", "[sh
 	/* A private company has to approve transfers it takes no part in. */
 	CHECK(RunAs<Commands::ShareOfferCreate>(1, CompanyID(2), CompanyID(0), uint32_t{1000}, Money{100}).Succeeded());
 	const ShareOfferID second = _share_state.offers.back().id;
-	CommandCost res = RunAs<Commands::ShareOfferRespond>(2, second, ShareOfferAction::Accept);
+	CommandCost res = RunAs<Commands::ShareOfferRespond>(2, second, ShareOfferAction::Accept, Money{INT64_MAX});
 	CHECK(res.GetErrorMessage() == STR_ERROR_SHARES_NEED_APPROVAL);
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, second, ShareOfferAction::Approve).Failed());
-	CHECK(RunAs<Commands::ShareOfferRespond>(0, second, ShareOfferAction::Approve).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(2, second, ShareOfferAction::Accept).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, second, ShareOfferAction::Approve, Money{INT64_MAX}).Failed());
+	CHECK(RunAs<Commands::ShareOfferRespond>(0, second, ShareOfferAction::Approve, Money{INT64_MAX}).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(2, second, ShareOfferAction::Accept, Money{INT64_MAX}).Succeeded());
 	CHECK(t[0]->shares.Get(t[2]->index) == 1000);
 	CHECK(t[0]->money == 1005000);
 	CHECK(t.TotalMoney() == total);
@@ -154,18 +163,18 @@ TEST_CASE("Shares - offers are checked again when accepted", "[shares]")
 	CHECK(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(0), uint32_t{10000}, Money{10}).Succeeded());
 	const ShareOfferID first = _share_state.offers.back().id;
 	CHECK(Trade(0, 2, 0, 1, 0).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, first, ShareOfferAction::Accept).GetErrorMessage() == STR_ERROR_SHARES_NOT_ENOUGH);
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, first, ShareOfferAction::Accept, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_NOT_ENOUGH);
 
 	CHECK(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(0), uint32_t{100}, Money{2000000}).Succeeded());
 	const ShareOfferID expensive = _share_state.offers.back().id;
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, expensive, ShareOfferAction::Accept).Failed());
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, expensive, ShareOfferAction::Accept, Money{INT64_MAX}).Failed());
 	CHECK(t[1]->money == 1000000);
 	CHECK(t[0]->shares.Get(t[1]->index) == 0);
 
 	/* Rejecting and withdrawing. */
-	CHECK(RunAs<Commands::ShareOfferRespond>(2, expensive, ShareOfferAction::Cancel).Failed());
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, expensive, ShareOfferAction::Reject).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(0, first, ShareOfferAction::Cancel).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(2, expensive, ShareOfferAction::Cancel, Money{INT64_MAX}).Failed());
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, expensive, ShareOfferAction::Reject, Money{INT64_MAX}).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(0, first, ShareOfferAction::Cancel, Money{INT64_MAX}).Succeeded());
 	CHECK(_share_state.offers.empty());
 
 	/* Nobody can offer shares which are not theirs, and nothing works without the setting. */
@@ -177,6 +186,9 @@ TEST_CASE("Shares - offers are checked again when accepted", "[shares]")
 TEST_CASE("Shares - majorities make parents and cycles are refused", "[shares]")
 {
 	ShareTestCompanies t(4);
+	/* A company with other owners may not give shares away which are worth something, its own ones neither, so make
+	 * these worth nothing. */
+	for (Company *c : t.companies) c->money = 0;
 
 	CHECK(Trade(0, 1, 0, 5000, 0).Succeeded());
 	CHECK(GetParentCompany(t[0]->index) == CompanyID::Invalid());
@@ -194,11 +206,6 @@ TEST_CASE("Shares - majorities make parents and cycles are refused", "[shares]")
 	CHECK(Trade(2, 0, 2, 1, 0).GetErrorMessage() == STR_ERROR_SHARES_PARENT_CYCLE);
 	CHECK(GetParentCompany(t[2]->index) == CompanyID::Invalid());
 
-	/* A company with other owners may not give shares away which are worth something, so make these worth nothing. */
-	/* The value includes the money of the companies it holds. */
-	t[0]->money = 0;
-	t[1]->money = 0;
-	t[2]->money = 0;
 	/* Shares bought from other holders count the same way. */
 	CHECK(Trade(2, 1, 2, 5000, 0).Succeeded());
 	CHECK(Trade(0, 1, 2, 1, 0).GetErrorMessage() == STR_ERROR_SHARES_PARENT_CYCLE);
@@ -373,25 +380,30 @@ struct ShareTestMarket : ShareTestCompanies {
 
 } // namespace
 
-TEST_CASE("Shares - valuation follows profit, dividend rate, money and property", "[shares]")
+TEST_CASE("Shares - valuation follows profit, money and property, not the dividend rate", "[shares]")
 {
 	ShareTestMarket t(1);
 	t[0]->money = 0;
 	CHECK(GetShareExpectedProfit(t[0]) == 250000);
-	CHECK(GetShareValuation(t[0]) == 975000);
-	CHECK(FlatPart(t[0]) == 350000);
-	CHECK(CalculateShareValuation(-500, -500, 100 * SHARE_DIVIDEND_UNITS, -500) == Money{SHARE_MIN_VALUATION});
-	CHECK(CalculateShareValuation(1000000, 1000000, 0, 500000) == 3000000);
-	CHECK(CalculateShareValuation(1000000, 1000000, 100 * SHARE_DIVIDEND_UNITS, 500000) == 7000000);
-	CHECK(CalculateShareValuation(250000, 250000, 35 * SHARE_DIVIDEND_UNITS, 0) == 975000);
-	CHECK(CalculateShareValuation(INT64_MAX / 4, INT64_MAX / 4, 100 * SHARE_DIVIDEND_UNITS, INT64_MAX / 4) == Money{SHARE_MAX_VALUATION});
+	CHECK(GetShareValuation(t[0]) == 1000000);
+	CHECK(FlatPart(t[0]) == 0);
+	/* The rate changes the price only a little. */
+	for (uint32_t rate : {0U, 35U, 100U}) {
+		t[0]->dividend_paid = rate * SHARE_DIVIDEND_UNITS;
+		CHECK(GetShareValuation(t[0]) == Money{980000 + (rate == 0 ? 0 : (rate == 35 ? 20000 : 40000))});
+	}
+	t[0]->dividend_paid = 35 * SHARE_DIVIDEND_UNITS;
+	CHECK(CalculateShareValuation(-500, -500) == Money{SHARE_MIN_VALUATION});
+	CHECK(CalculateShareValuation(1000000, 500000) == 4500000);
+	CHECK(CalculateShareValuation(250000, 0) == 1000000);
+	CHECK(CalculateShareValuation(INT64_MAX / 4, INT64_MAX / 4) == Money{SHARE_MAX_VALUATION});
 
 	/* Money counts as it is, and only the loan it does not cover is taken off. */
 	t[0]->money = 400000;
-	CHECK(GetShareValuation(t[0]) == 1375000);
-	CHECK(FlatPart(t[0]) == 750000);
+	CHECK(GetShareValuation(t[0]) == 1400000);
+	CHECK(FlatPart(t[0]) == 400000);
 	t[0]->current_loan = 500000;
-	CHECK(GetShareValuation(t[0]) == 975000);
+	CHECK(GetShareValuation(t[0]) == 1000000);
 	t[0]->money = 0;
 	t[0]->current_loan = 0;
 
@@ -400,10 +412,8 @@ TEST_CASE("Shares - valuation follows profit, dividend rate, money and property"
 	CHECK(GetShareExpectedProfit(t[0]) == 60000);
 	for (uint i = 0; i < 12; i++) t[0]->share_history[i].income = 15000;
 	CHECK(GetShareExpectedProfit(t[0]) == 180000);
-	/* The dividend rate counts only with the profit which was made. */
-	CHECK(GetShareDividendProfit(t[0]) == 120000);
-	CHECK(FlatPart(t[0]) == 168000);
-	CHECK(GetShareValuation(t[0]) == 180000 * 5 / 2 + 168000);
+	CHECK(FlatPart(t[0]) == 0);
+	CHECK(GetShareValuation(t[0]) == 180000 * 4);
 	for (uint i = 0; i < 12; i++) t[0]->share_history[i].income = 50000;
 	CHECK(GetShareExpectedProfit(t[0]) == 1080000);
 	for (uint i = 0; i < 12; i++) t[0]->share_history[i].income = 0;
@@ -462,10 +472,10 @@ TEST_CASE("Shares - going public and trading with the market", "[shares]")
 	_share_state.market_cash = 100;
 	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{4000}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_MARKET_FUNDS);
 	_share_state.market_cash = 10000000;
-	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{4000}, Money{802676}).GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT);
-	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{4000}, Money{802675}).GetCost() == -802675);
+	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{4000}, Money{834201}).GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT);
+	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{4000}, Money{834200}).GetCost() == -834200);
 	CHECK(t[0]->dividend_rate == SHARE_LISTING_DIVIDEND);
-	CHECK(t[0]->money == 1000000 + 802675);
+	CHECK(t[0]->money == 1000000 + 834200);
 	CHECK(t[0]->shares_public);
 	CHECK(t[0]->shares.Get(SHARE_HOLDER_MARKET) == 4000);
 	CHECK(t.AllMoney() == total);
@@ -486,7 +496,7 @@ TEST_CASE("Shares - going public and trading with the market", "[shares]")
 	/* A public company needs no approval for transfers between others. */
 	CHECK(Trade(0, 1, 0, 6000, 0).Succeeded());
 	CHECK(RunAs<Commands::ShareOfferCreate>(1, CompanyID(2), CompanyID(0), uint32_t{100}, Money{0}).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(2, _share_state.offers.back().id, ShareOfferAction::Accept).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(2, _share_state.offers.back().id, ShareOfferAction::Accept, Money{INT64_MAX}).Succeeded());
 
 	/* The market does not help to create parent cycles. */
 	CHECK(RunAs<Commands::SharePublish>(1, uint32_t{6000}, Money{0}).Succeeded());
@@ -509,9 +519,9 @@ TEST_CASE("Shares - tender offer with a forced purchase at two thirds", "[shares
 	CHECK(RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), Money{100}, true).GetErrorMessage() == STR_ERROR_SHARES_PRICE_TOO_LOW);
 	CHECK(RunAs<Commands::ShareTenderCreate>(2, CompanyID(1), Money{400}, true).GetErrorMessage() == STR_ERROR_SHARES_TENDER_FUNDS);
 
-	const CommandCost created = RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), Money{200}, true);
+	const CommandCost created = RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), Money{330}, true);
 	REQUIRE(created.Succeeded());
-	CHECK(created.GetCost() == 3000 * 200);
+	CHECK(created.GetCost() == 3000 * 330);
 	CHECK(t[1]->shares.Get(t[0]->index) == 3000);
 	CHECK(t[1]->shares.Get(SHARE_HOLDER_MARKET) == 0);
 	CHECK(t.AllMoney() == total);
@@ -524,18 +534,18 @@ TEST_CASE("Shares - tender offer with a forced purchase at two thirds", "[shares
 	CHECK(RunAs<Commands::ShareTenderRespond>(0, id, ShareTenderAction::Accept, uint32_t{1}).Failed());
 	CHECK(RunAs<Commands::ShareTenderRespond>(2, id, ShareTenderAction::Withdraw, uint32_t{0}).Failed());
 
-	/* 3000 + 4000 shares are more than two thirds, so the other company is bought out as well. The shares which the
+	/* 3300 + 4000 shares are more than two thirds, so the other company is bought out as well. The shares which the
 	 * company keeps itself stay with it. */
 	const CommandCost accepted = RunAs<Commands::ShareTenderRespond>(1, id, ShareTenderAction::Accept, uint32_t{4000});
 	REQUIRE(accepted.Succeeded());
-	CHECK(accepted.GetCost() == -4000 * 200);
+	CHECK(accepted.GetCost() == -4000 * 330);
 	CHECK(t[1]->shares.Get(t[0]->index) == 8000);
 	CHECK(t[1]->shares.Get(t[1]->index) == 2000);
 	CHECK_FALSE(t[1]->shares_public);
 	CHECK(_share_state.tenders.empty());
-	CHECK(t[1]->money == issuer_money + 4000 * 200);
-	CHECK(t[2]->money == holder_money + 1000 * 200);
-	CHECK(t[0]->money == 3000000 - 8000 * 200);
+	CHECK(t[1]->money == issuer_money + 4000 * 330);
+	CHECK(t[2]->money == holder_money + 1000 * 330);
+	CHECK(t[0]->money == 3000000 - 8000 * 330);
 	CHECK(GetParentCompany(t[1]->index) == t[0]->index);
 	CHECK(t.AllMoney() == total);
 	/* The parent cannot take the money while the company has shares of its own. */
@@ -549,14 +559,16 @@ TEST_CASE("Shares - tender offers without going private, expiry and removal", "[
 	REQUIRE(RunAs<Commands::SharePublish>(1, uint32_t{4000}, Money{0}).Succeeded());
 	const Money total = t.AllMoney();
 
-	/* The market only sells what it would not sell for less. */
-	const CommandCost created = RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), Money{151}, false);
+	/* The market only sells what it would not sell for less: a little more than the first block costs gets part of
+	 * them, as each block it has sold makes the next one dearer. */
+	const Money price = GetShareBuyCost(t[1], 100) / 100 + Money{10};
+	const CommandCost created = RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), price, false);
 	REQUIRE(created.Succeeded());
 	const uint32_t bought = t[1]->shares.Get(t[0]->index);
 	CHECK(bought > 0);
 	CHECK(bought < 4000);
-	CHECK(created.GetCost() == Money{int64_t{bought} * 151});
-	CHECK(GetShareBuyCost(t[1], 1) > 151);
+	CHECK(created.GetCost() == Money{int64_t{bought} * static_cast<int64_t>(price)});
+	CHECK(GetShareBuyCost(t[1], 1) > price);
 	CHECK(t.AllMoney() == total);
 
 	SharesMonthlyLoop();
@@ -600,14 +612,22 @@ TEST_CASE("Shares - dividends", "[shares]")
 	CHECK(RunAs<Commands::ShareSetDividend>(0, uint8_t{101}).Failed());
 	REQUIRE(RunAs<Commands::ShareSetDividend>(0, uint8_t{50}).Succeeded());
 
-	/* The paid rate moves by 2% of the difference each month, in both directions. */
+	/* The paid rate rises by 0 to 4 points each month, however far the target is, and falls by 2% of the difference. */
 	CHECK(t[0]->dividend_paid == 35 * SHARE_DIVIDEND_UNITS);
-	CHECK(StepShareDividend(350000, 50) == 353000);
-	CHECK(StepShareDividend(500000, 0) == 490000);
-	CHECK(StepShareDividend(500000, 50) == 500000);
+	CHECK(StepShareDividend(350000, 100, 0) == 350000);
+	CHECK(StepShareDividend(350000, 100, 4) == 390000);
+	CHECK(StepShareDividend(350000, 100, 6) == 360000);
+	CHECK(StepShareDividend(495000, 50, 4) == 500000);
+	CHECK(StepShareDividend(500000, 0, 4) == 490000);
+	CHECK(StepShareDividend(500000, 50, 4) == 500000);
+	uint32_t points = 0;
+	for (uint32_t random = 0; random < 5000; random++) points += (StepShareDividend(0, 100, random) - 0) / SHARE_DIVIDEND_UNITS;
+	CHECK(points == 10000);
 	uint32_t rate = 350000;
-	for (uint i = 0; i < 2000; i++) rate = StepShareDividend(rate, 50);
+	for (uint32_t i = 0; i < 2000; i++) rate = StepShareDividend(rate, 50, i);
 	CHECK(rate == 500000);
+	for (uint32_t i = 0; i < 2000; i++) rate = StepShareDividend(rate, 0, i);
+	CHECK(rate == 0);
 
 	t[0]->dividend_paid = 50 * SHARE_DIVIDEND_UNITS;
 	const Money total = t.AllMoney();
@@ -651,7 +671,7 @@ TEST_CASE("Shares - borrowed money cannot pay for shares", "[shares]")
 	/* A bilateral offer. */
 	REQUIRE(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(0), uint32_t{1}, Money{300000}).Succeeded());
 	const ShareOfferID offer = _share_state.offers.back().id;
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, offer, ShareOfferAction::Accept).GetErrorMessage() == STR_ERROR_SHARES_OWN_FUNDS);
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, offer, ShareOfferAction::Accept, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_OWN_FUNDS);
 	CHECK(t[1]->money == 300000);
 	CHECK(t[0]->money == seller_money);
 
@@ -674,7 +694,7 @@ TEST_CASE("Shares - borrowed money cannot pay for shares", "[shares]")
 	t[1]->money = 330000;
 	CHECK(RunAs<Commands::ShareMarketTrade>(1, CompanyID(0), true, uint32_t{100}, Money{INT64_MAX}).Succeeded());
 	REQUIRE(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(0), uint32_t{1}, Money{20001}).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, _share_state.offers.back().id, ShareOfferAction::Accept).GetErrorMessage() == STR_ERROR_SHARES_OWN_FUNDS);
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, _share_state.offers.back().id, ShareOfferAction::Accept, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_OWN_FUNDS);
 }
 
 TEST_CASE("Shares - a removed company leaves its shares to the market", "[shares]")
@@ -769,11 +789,11 @@ TEST_CASE("Shares - no direct trade while giving money is disabled", "[shares]")
 	const Money second = t[1]->money;
 
 	CHECK(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(0), uint32_t{1}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_NO_DIRECT_TRADE);
-	CHECK(RunAs<Commands::ShareOfferRespond>(1, offer, ShareOfferAction::Accept).GetErrorMessage() == STR_ERROR_SHARES_NO_DIRECT_TRADE);
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, offer, ShareOfferAction::Accept, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_NO_DIRECT_TRADE);
 	CHECK(RunAs<Commands::ShareTenderRespond>(0, tender, ShareTenderAction::Accept, uint32_t{1}).GetErrorMessage() == STR_ERROR_SHARES_NO_DIRECT_TRADE);
 	CHECK(t[0]->money == first);
 	CHECK(t[1]->money == second);
-	CHECK(RunAs<Commands::ShareOfferRespond>(0, offer, ShareOfferAction::Cancel).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(0, offer, ShareOfferAction::Cancel, Money{INT64_MAX}).Succeeded());
 
 	/* A forced purchase would pay the other companies the price the offering company names. */
 	_share_state.tenders.clear();
@@ -818,6 +838,7 @@ void PassMonth(uint month)
 	const int32_t wave = _share_state.wave;
 	SharesMonthlyLoop();
 	_share_state.wave = wave;
+	for (Company *c : Company::Iterate()) LiftShareIntakeLimit(c);
 }
 
 /** A month in which a company earns money. */
@@ -886,9 +907,10 @@ TEST_CASE("Shares - buying and moving shares does not change the price of the ho
 		const Money before = GetShareValuation(t[1]);
 		const Money paid = GetShareBuyCost(t[0], 3000);
 		REQUIRE(MarketTrade(1, 0, true, 3000).Succeeded());
-		/* Only the difference between buying and selling price is lost, at most 3% and the rounding. */
+		/* Only the difference between buying and selling price and what the market asks on top of a purchase are lost,
+		 * 3% and 3.5% at the listing dividend rate, and the rounding. */
 		CHECK(GetShareValuation(t[1]) <= before);
-		CHECK(GetShareValuation(t[1]) >= before - Money{static_cast<int64_t>(paid) * 3 / 100 + 10});
+		CHECK(GetShareValuation(t[1]) >= before - Money{static_cast<int64_t>(paid) * 7 / 100 + 10});
 
 		/* The same shares are worth the same when they are divided among companies. */
 		const Money together = GetShareValuation(t[1]);
@@ -1028,14 +1050,16 @@ TEST_CASE("Shares - everybody trades at the same price", "[shares]")
 	ShareTestMarket t(3);
 	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{1000}, Money{0}).Succeeded());
 	REQUIRE(Trade(0, 1, 0, 6000, 0).Succeeded());
-	REQUIRE(Trade(0, 2, 0, 1000, 0).Succeeded());
+	/* The parent holds most of the company now, so it cannot give its own shares away. */
+	CHECK(Trade(0, 2, 0, 1000, 0).GetErrorMessage() == STR_ERROR_SHARES_TOO_CHEAP);
+	REQUIRE(Trade(0, 2, 0, 1000, GetShareHoldingValue(t[0], 1000)).Succeeded());
 	const Money parent = t[1]->money;
 	const Money stranger = t[2]->money;
-	const Money quote = GetShareSaleProceeds(t[0], 500);
+	const Money quote = GetShareSaleProceeds(t[0], t[1]->index, 500);
 	REQUIRE(MarketTrade(1, 0, false, 500).Succeeded());
 	CHECK(t[1]->money - parent == quote);
 	REQUIRE(MarketTrade(1, 0, true, 500).Succeeded());
-	const Money again = GetShareSaleProceeds(t[0], 500);
+	const Money again = GetShareSaleProceeds(t[0], t[2]->index, 500);
 	REQUIRE(MarketTrade(2, 0, false, 500).Succeeded());
 	CHECK(t[2]->money - stranger == again);
 }
@@ -1391,7 +1415,7 @@ TEST_CASE("Shares - raising the dividend, selling and lowering it again does not
 	}
 	CHECK(rounds > 50);
 	WARN(rounds << " rounds, best result of raising, selling and lowering, per 10000 shares: " << best << " (with " << best_of_sold << " shares); a company worth "
-			<< static_cast<int64_t>(CalculateShareValuation(720000, 720000, 100 * SHARE_DIVIDEND_UNITS, 0)));
+			<< static_cast<int64_t>(CalculateShareValuation(720000, 0)));
 }
 
 TEST_CASE("Shares - what a year of low profit before selling earns", "[shares]")
@@ -1449,7 +1473,7 @@ TEST_CASE("Shares - what buying before a raised dividend rate earns", "[shares]"
 					PassMonth(month);
 				}
 				const Money dividends = t[1]->money - (money - cost);
-				const Money proceeds = GetShareSaleProceeds(t[0], 1000);
+				const Money proceeds = GetShareSaleProceeds(t[0], t[1]->index, 1000);
 				REQUIRE(MarketTrade(1, 0, false, 1000).Succeeded());
 				const int64_t price = (static_cast<int64_t>(proceeds) - static_cast<int64_t>(cost)) * 1000 / static_cast<int64_t>(cost);
 				const int64_t total = static_cast<int64_t>(t[1]->money - money) * 1000 / static_cast<int64_t>(cost);
@@ -1689,14 +1713,14 @@ TEST_CASE("Shares - only the issuer of a private company can reject offers of ot
 	REQUIRE(Trade(0, 1, 0, 1000, 0).Succeeded());
 
 	REQUIRE(RunAs<Commands::ShareOfferCreate>(1, CompanyID(2), CompanyID(0), uint32_t{100}, Money{0}).Succeeded());
-	CHECK(RunAs<Commands::ShareOfferRespond>(0, _share_state.offers.back().id, ShareOfferAction::Reject).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(0, _share_state.offers.back().id, ShareOfferAction::Reject, Money{INT64_MAX}).Succeeded());
 	CHECK(_share_state.offers.empty());
 
 	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{1000}, Money{0}).Succeeded());
 	REQUIRE(RunAs<Commands::ShareOfferCreate>(1, CompanyID(2), CompanyID(0), uint32_t{100}, Money{0}).Succeeded());
 	const ShareOfferID id = _share_state.offers.back().id;
-	CHECK(RunAs<Commands::ShareOfferRespond>(0, id, ShareOfferAction::Reject).GetErrorMessage() == STR_ERROR_SHARES_NOT_YOUR_OFFER);
-	CHECK(RunAs<Commands::ShareOfferRespond>(2, id, ShareOfferAction::Accept).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(0, id, ShareOfferAction::Reject, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_NOT_YOUR_OFFER);
+	CHECK(RunAs<Commands::ShareOfferRespond>(2, id, ShareOfferAction::Accept, Money{INT64_MAX}).Succeeded());
 }
 
 TEST_CASE("Shares - a parent's players may join the companies below it", "[shares]")
@@ -1762,7 +1786,8 @@ TEST_CASE("Shares - broken savegame data is dropped", "[shares]")
 	REQUIRE(_share_state.tenders.size() == 1);
 	CHECK(_share_state.tenders[0].id == 9);
 	REQUIRE(_share_state.money_requests.size() == 1);
-	CHECK(_share_state.money_requests[0].approved == std::vector<CompanyID>{b});
+	/* An agreement counts only from a company which holds shares of the sender. */
+	CHECK(_share_state.money_requests[0].approved == (t[0]->shares.Get(b) != 0 ? std::vector<CompanyID>{b} : std::vector<CompanyID>{}));
 }
 
 TEST_CASE("Shares - money needs two thirds of the own shares or a sole owner", "[shares]")
@@ -1960,9 +1985,10 @@ TEST_CASE("Shares - no sequence of actions takes money from the market in compan
 				}
 				case 6: {
 					if (price == 0) break;
+					const ShareOfferID id = GetNextShareID();
 					success = RunAs<Commands::ShareTenderCreate>(actor, t[target]->index, Money{price}, rnd(2) == 0).Succeeded();
-					if (success) {
-						const ShareOfferID id = _share_state.tenders.back().id;
+					/* A forced purchase at once ends the offer again. */
+					if (success && std::ranges::find(_share_state.tenders, id, &ShareTender::id) != _share_state.tenders.end()) {
 						for (uint holder = 0; holder < 3; holder++) {
 							const uint32_t held = t[target]->shares.Get(t[holder]->index);
 							if (holder == actor || held == 0 || rnd(2) != 0) continue;
@@ -2011,4 +2037,654 @@ TEST_CASE("Shares - no sequence of actions takes money from the market in compan
 	/* Rounding only. */
 	CHECK(worst < 10);
 	CHECK(worst_run < 10);
+}
+
+/** Companies with money only, so that only money and the shares held make up any value. */
+struct ShareTestMoney : ShareTestCompanies {
+	ShareTestMoney(uint count) : ShareTestCompanies(count)
+	{
+		_settings_game.economy.share_speculation = false;
+		_settings_game.economy.min_years_for_shares = 0;
+		_economy.fluct = 100;
+		_share_state.market_cash = 1000000000000;
+	}
+
+	/** Hand the shares of a company around, without any payment or check. */
+	void Give(uint target, uint holder, uint32_t shares)
+	{
+		Company *c = this->companies[target];
+		REQUIRE(c->shares.Move(c->index, holder == UINT_MAX ? SHARE_HOLDER_MARKET : CompanyID(holder), shares));
+	}
+
+	/** What the market has: its money, and its part of the money of the companies. */
+	double MarketWealth() const
+	{
+		double sum = static_cast<double>(static_cast<int64_t>(_share_state.market_cash));
+		for (const Company *c : this->companies) sum += static_cast<double>(static_cast<int64_t>(c->money)) * GetShareMarketClaim(c->index) / SHARE_CLAIM_UNITS;
+		return sum;
+	}
+};
+
+TEST_CASE("Shares - a circle of holdings is worked out exactly", "[shares]")
+{
+	ShareTestMoney t(3);
+	/* Every company keeps one share, one is on the market, and the other two companies hold 4999 each. */
+	for (uint i = 0; i < 3; i++) {
+		t.Give(i, (i + 1) % 3, 4999);
+		t.Give(i, (i + 2) % 3, 4999);
+		t.Give(i, UINT_MAX, 1);
+	}
+	/* V = 1000000 + 0.9998 V, and the part of the market p = 0.0001 + 0.9998 p. */
+	for (uint i = 0; i < 3; i++) {
+		CHECK(std::abs(static_cast<int64_t>(GetShareHoldingValue(t[i], 10000)) - 5000000000) <= 10);
+		CHECK(std::abs(static_cast<int64_t>(GetShareValuation(t[i])) - 5000000000) <= 10);
+		CHECK(std::abs(static_cast<int64_t>(GetShareMarketClaim(t[i]->index)) - SHARE_CLAIM_UNITS / 2) <= 1);
+	}
+
+	/* A debt larger than all a company has counts as nothing, not below. */
+	t[0]->current_loan = 100000000000;
+	CHECK(GetShareHoldingValue(t[0], 10000) == 0);
+	CHECK(GetShareValuation(t[0]) == Money{SHARE_MIN_VALUATION});
+	CHECK(static_cast<int64_t>(GetShareHoldingValue(t[1], 10000)) > 1000000);
+}
+
+TEST_CASE("Shares - debts are set off against the shares held", "[shares]")
+{
+	ShareTestMoney t(2);
+	t.Give(1, 0, 10000);
+	t[0]->money = 0;
+	t[0]->current_loan = 1000000;
+	CHECK(GetShareValuation(t[0]) == Money{SHARE_MIN_VALUATION});
+	t[0]->current_loan = 400000;
+	CHECK(GetShareValuation(t[0]) == 600000);
+}
+
+TEST_CASE("Shares - long chains of holdings count in full", "[shares]")
+{
+	ShareTestMoney t(70);
+	t.Give(0, UINT_MAX, 10000);
+	for (uint i = 1; i < 70; i++) t.Give(i, i - 1, 10000);
+	CHECK(GetShareMarketClaim(t[63]->index) == SHARE_CLAIM_UNITS);
+	CHECK(GetShareMarketClaim(t[64]->index) == SHARE_CLAIM_UNITS);
+	CHECK(GetShareMarketClaim(t[69]->index) == SHARE_CLAIM_UNITS);
+	CHECK(GetShareHoldingValue(t[0], 10000) == 70 * 1000000);
+}
+
+TEST_CASE("Shares - companies cannot come to hold all of each other", "[shares]")
+{
+	ShareTestMoney t(3);
+	t.Give(0, 1, 5000);
+	t.Give(0, 2, 5000);
+	t.Give(1, 0, 5000);
+	t.Give(1, 2, 5000);
+	t.Give(2, 0, 5000);
+	CHECK(IsShareStructureOpen());
+	/* The last shares outside the circle of the three. */
+	const Money price = GetShareHoldingValue(t[2], 5000);
+	for (Company *c : t.companies) c->money = static_cast<int64_t>(price) + 1000000;
+	CHECK(Trade(2, 1, 2, 5000, Money{INT64_MAX / 4}).Failed());
+	CHECK_FALSE(CanReceiveShares(t[1]->index, t[2]->index, t[2]->index, 5000));
+	CHECK(CanReceiveShares(t[1]->index, t[2]->index, t[2]->index, 4999));
+	CHECK(IsShareStructureOpen());
+
+	/* A loaded game which has such a circle gets the shares back. */
+	t.Give(2, 1, 5000);
+	CHECK_FALSE(IsShareStructureOpen());
+	AfterLoadShares();
+	CHECK(IsShareStructureOpen());
+	t.CheckTotals();
+}
+
+TEST_CASE("Shares - selling what only a circle of holdings backs does not create money", "[shares]")
+{
+	ShareTestMoney t(3);
+	t[0]->money = 100000;
+	t[1]->money = 1;
+	t[2]->money = 1;
+	t.Give(1, 0, 10000);
+	t.Give(2, 0, 10000);
+	/* Handed over directly: by offers without a price, the second one is refused by now. */
+	t.Give(0, 1, 5000);
+	t.Give(0, 2, 4999);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{1}, Money{0}).Succeeded());
+	const double start = t.MarketWealth();
+
+	REQUIRE(MarketTrade(1, 0, false, 5000).Succeeded());
+	REQUIRE(MarketTrade(2, 0, false, 4999).Succeeded());
+	const Money total = t.TotalMoney();
+	WARN("review example: the three companies have " << static_cast<int64_t>(total) << " of 100002, the market gained " << t.MarketWealth() - start);
+	CHECK(total < 400000);
+	CHECK(t.MarketWealth() >= start - 10);
+}
+
+TEST_CASE("Shares - a company which may not give away money cannot give shares away", "[shares]")
+{
+	ShareTestMoney t(3);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{1000}, Money{0}).Succeeded());
+	t.Give(0, 1, 4000);
+	REQUIRE_FALSE(CanPayOutShareFunds(t[0]->index));
+	/* Not its own shares either. */
+	CHECK(RunAs<Commands::ShareOfferCreate>(0, CompanyID(2), CompanyID(0), uint32_t{5000}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_TOO_CHEAP);
+	const Money value = GetShareHoldingValue(t[0], 5000);
+	CHECK(RunAs<Commands::ShareOfferCreate>(0, CompanyID(2), CompanyID(0), uint32_t{5000}, value).Succeeded());
+
+	/* Nor shares of another company, through a low tender offer. */
+	REQUIRE(RunAs<Commands::SharePublish>(2, uint32_t{5000}, Money{0}).Succeeded());
+	REQUIRE(MarketTrade(0, 2, true, 1000).Succeeded());
+	REQUIRE(RunAs<Commands::ShareTenderCreate>(1, CompanyID(2), Money{1}, false).Succeeded());
+	const ShareOfferID id = _share_state.tenders.back().id;
+	CHECK(RunAs<Commands::ShareTenderRespond>(0, id, ShareTenderAction::Accept, uint32_t{1000}).GetErrorMessage() == STR_ERROR_SHARES_TOO_CHEAP);
+}
+
+TEST_CASE("Shares - an offer cannot be accepted once the seller would have to pay more", "[shares]")
+{
+	ShareTestMoney t(3);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{9000}, Money{0}).Succeeded());
+	t.Give(2, 0, 10000);
+	t[1]->money = 10000000;
+	REQUIRE(RunAs<Commands::ShareOfferCreate>(0, CompanyID(1), CompanyID(2), uint32_t{10000}, Money{1000000}).Succeeded());
+	const ShareOfferID id = _share_state.offers.back().id;
+	CHECK(_share_state.offers.back().max_payment == 0);
+	t[2]->money = 2000000;
+	/* The shares are private, so their issuer has to agree first. */
+	REQUIRE(RunAs<Commands::ShareOfferRespond>(2, id, ShareOfferAction::Approve, Money{INT64_MAX}).Succeeded());
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, id, ShareOfferAction::Accept, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_PAYMENT_ROSE);
+	t[2]->money = 500000;
+	/* A lower worth makes the buyer pay, which it limits. */
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, id, ShareOfferAction::Accept, Money{999999}).GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT);
+	CHECK(RunAs<Commands::ShareOfferRespond>(1, id, ShareOfferAction::Accept, Money{INT64_MAX}).Succeeded());
+}
+
+TEST_CASE("Shares - the seller of a tender offer is paid before the forced purchase is priced", "[shares]")
+{
+	ShareTestMoney t(3);
+	t.Give(1, 2, 3000);
+	t[1]->shares_public = true;
+	t[0]->money = 2000000;
+	REQUIRE(RunAs<Commands::ShareTenderCreate>(0, CompanyID(1), Money{103}, true).Succeeded());
+	const ShareOfferID id = _share_state.tenders.back().id;
+	REQUIRE(RunAs<Commands::ShareTenderRespond>(1, id, ShareTenderAction::Accept, uint32_t{7000}).Succeeded());
+	/* With the price of its own shares the company is worth more than 103 a share, so the others keep theirs. */
+	CHECK(t[1]->shares.Get(t[2]->index) == 3000);
+	CHECK(t[1]->shares.Get(t[0]->index) == 7000);
+	CHECK(t[1]->money == 1000000 + 7000 * 103);
+}
+
+TEST_CASE("Shares - a forced purchase pays for the dividend earned so far", "[shares]")
+{
+	ShareTestMarket t(2);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{3000}, Money{0}).Succeeded());
+	const Money without = GetShareMinimumPrivatisationPrice(t[0], 3000);
+	t[0]->cur_economy.income = 100000;
+	t[0]->dividend_paid = 100 * SHARE_DIVIDEND_UNITS;
+	const Money base = ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(t[0]), GetShareFlatPart(t[0], t[0]->dividend_paid), 10000, 3000, t[0]->dividend_paid);
+	CHECK(GetShareMinimumPrivatisationPrice(t[0], 3000) == base + 10);
+	CHECK(base >= without - 10);
+}
+
+TEST_CASE("Shares - new shares cannot be issued in pieces which round up", "[shares]")
+{
+	ShareTestMoney t(1);
+	t[0]->money = 10000;
+	REQUIRE(t[0]->shares.Issue(SHARE_HOLDER_MARKET, 990000));
+	t[0]->shares_public = true;
+	CHECK(RunAs<Commands::ShareIssue>(0, uint32_t{1}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_ISSUE_TOO_SMALL);
+	CHECK(RunAs<Commands::ShareIssue>(0, uint32_t{1000}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_ISSUE_TOO_SMALL);
+}
+
+TEST_CASE("Shares - own shares of the issuer do not count as other holders", "[shares]")
+{
+	ShareTestMoney t(2);
+	CHECK_FALSE(HasOtherCompanyShareholders(t[0], t[1]->index));
+	t.Give(0, 1, 100);
+	CHECK_FALSE(HasOtherCompanyShareholders(t[0], t[1]->index));
+	CHECK(HasOtherCompanyShareholders(t[0], t[0]->index));
+}
+
+TEST_CASE("Shares - loading drops identifiers used twice", "[shares]")
+{
+	ShareTestMoney t(2);
+	const CompanyID a{0}, b{1};
+	_share_state.next_id = 3;
+	_share_state.offers.push_back({3, a, b, a, 1, 1, false});
+	_share_state.offers.push_back({3, a, b, a, 2, 1, false});
+	_share_state.tenders.push_back({3, a, b, 100, true, 1, 0});
+	_share_state.tenders.push_back({0, a, b, 100, true, 1, 0});
+	_share_state.tenders.push_back({4, a, b, 100, true, 1, 0});
+	AfterLoadShares();
+	REQUIRE(_share_state.offers.size() == 1);
+	CHECK(_share_state.offers[0].shares == 1);
+	REQUIRE(_share_state.tenders.size() == 1);
+	CHECK(GetNextShareID() == 5);
+}
+
+TEST_CASE("Shares - no action takes money from the market while companies hold each other", "[shares]")
+{
+	double worst = 0;
+	std::string worst_action;
+	double worst_run = 0;
+	uint done = 0;
+	for (uint32_t seed = 1; seed <= 3000; seed++) {
+		ShareTestMoney t(4);
+		for (Company *c : t.companies) c->money = 10000000;
+
+		uint64_t state = seed * UINT64_C(0x9E3779B97F4A7C15);
+		auto rnd = [&state](uint32_t range) {
+			state ^= state << 13;
+			state ^= state >> 7;
+			state ^= state << 17;
+			return static_cast<uint32_t>((state >> 16) % range);
+		};
+
+		/* Start with circles of any strength, some shares on the market and some companies public. */
+		const uint32_t counts[] = {1, 100, 1000, 2500, 4999, 5000, 9999, 10000};
+		for (uint n = 0; n < 24; n++) {
+			const uint target = rnd(4);
+			const uint holder = rnd(5);
+			const uint32_t shares = std::min(counts[rnd(8)], t[target]->shares.Get(t[target]->index));
+			const CompanyID to = holder == 4 ? SHARE_HOLDER_MARKET : CompanyID(holder);
+			if (shares == 0 || to == t[target]->index) continue;
+			if (holder != 4 && !CanReceiveShares(to, t[target]->index, t[target]->index, shares)) continue;
+			t.Give(target, holder == 4 ? UINT_MAX : holder, shares);
+		}
+		for (Company *c : t.companies) c->shares_public = rnd(2) == 0;
+		REQUIRE(IsShareStructureOpen());
+
+		const double start = t.MarketWealth();
+		const Money total = t.TotalMoney() + _share_state.market_cash;
+		std::string log;
+		for (uint step = 0; step < 30; step++) {
+			const uint actor = rnd(4);
+			const uint other = (actor + 1 + rnd(3)) % 4;
+			const uint target = rnd(4);
+			uint32_t shares = counts[rnd(8)];
+			const Company *c = t[target];
+			const int64_t per_share = std::max<int64_t>(static_cast<int64_t>(GetShareHoldingValue(c, c->shares.Issued())) / c->shares.Issued(), 1);
+			const int64_t factors[] = {0, 50, 100, 101, 150, 300};
+			const int64_t price = per_share * factors[rnd(6)] / 100;
+			if (std::ranges::any_of(t.companies, [](const Company *company) { return company->money < Money{100000} || company->money > Money{100000000000}; })) break;
+
+			const double before = t.MarketWealth();
+			const uint action = rnd(7);
+			bool success = false;
+			const std::string what = std::to_string(action) + ": " + std::to_string(actor) + ">" + std::to_string(target) + " x" + std::to_string(shares) + " @" + std::to_string(price) + " o" + std::to_string(other);
+			switch (action) {
+				case 0:
+				case 1: {
+					const uint32_t available = action == 0 ? c->shares.Get(SHARE_HOLDER_MARKET) : c->shares.Get(t[actor]->index);
+					if (available == 0) break;
+					success = MarketTrade(actor, target, action == 0, std::min(shares, available)).Succeeded();
+					break;
+				}
+				case 2:
+					success = RunAs<Commands::SharePublish>(actor, std::min(shares, t[actor]->shares.Get(t[actor]->index)), Money{0}).Succeeded();
+					break;
+				case 3:
+					if (t[actor]->shares.Issued() > 1000000) break;
+					if (const CompanyID parent = GetParentCompany(t[actor]->index); parent != CompanyID::Invalid()) {
+						RunAs<Commands::ShareIssueApprove>(parent.base(), t[actor]->index, shares);
+					}
+					success = RunAs<Commands::ShareIssue>(actor, shares, Money{0}).Succeeded();
+					break;
+				case 4:
+				case 5: {
+					const uint32_t held = c->shares.Get(t[actor]->index);
+					if (held == 0) break;
+					shares = std::min(shares, held);
+					success = Trade(actor, other, target, shares, Money{price * shares}).Succeeded();
+					break;
+				}
+				default: {
+					if (price == 0) break;
+					const ShareOfferID id = GetNextShareID();
+					success = RunAs<Commands::ShareTenderCreate>(actor, t[target]->index, Money{price}, rnd(2) == 0).Succeeded();
+					if (success && std::ranges::find(_share_state.tenders, id, &ShareTender::id) != _share_state.tenders.end()) {
+						for (uint holder = 0; holder < 4; holder++) {
+							const uint32_t held = t[target]->shares.Get(t[holder]->index);
+							if (holder == actor || held == 0 || rnd(2) != 0) continue;
+							RunAs<Commands::ShareTenderRespond>(holder, id, ShareTenderAction::Accept, held);
+						}
+					}
+					break;
+				}
+			}
+			if (!success) continue;
+			done++;
+			log += what + "; ";
+			t.CheckTotals();
+			REQUIRE(t.TotalMoney() + _share_state.market_cash == total);
+			REQUIRE(IsShareStructureOpen());
+			const double loss = before - t.MarketWealth();
+			if (loss > worst) {
+				worst = loss;
+				worst_action = "seed " + std::to_string(seed) + ": " + log;
+			}
+			worst_run = std::max(worst_run, start - t.MarketWealth());
+		}
+	}
+	WARN(done << " actions with circles, the market lost at most " << worst << " by one of them. " << worst_action);
+	WARN("over a whole sequence with circles the market lost at most " << worst_run);
+	/* Rounding only: the claims are whole billionths of money up to 100000000000. */
+	CHECK(worst < 1000);
+	CHECK(worst_run < 1000);
+}
+
+TEST_CASE("Shares - timing of many companies which all hold each other", "[.shares-timing]")
+{
+	ShareTestMoney t(MAX_COMPANIES);
+	for (uint target = 0; target < MAX_COMPANIES; target++) {
+		for (uint holder = 0; holder < MAX_COMPANIES; holder++) {
+			if (holder != target) t.Give(target, holder, 40);
+		}
+		t.Give(target, UINT_MAX, 100);
+		t[target]->shares_public = true;
+	}
+	auto time = [](const char *name, auto action) {
+		const auto begin = std::chrono::steady_clock::now();
+		action();
+		const auto took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin).count();
+		WARN(name << ": " << took / 1000.0 << " ms");
+	};
+	time("first valuation", [&]() { GetShareValuation(t[0]); });
+	time("valuation again", [&]() { GetShareValuation(t[0]); });
+	time("first market claim", [&]() { GetShareMarketClaim(t[0]->index); });
+	time("market claim again", [&]() { GetShareMarketClaim(t[0]->index); });
+	time("market buy", [&]() { CHECK(MarketTrade(1, 0, true, 100).Succeeded()); });
+	time("market sell", [&]() { CHECK(MarketTrade(1, 0, false, 100).Succeeded()); });
+	time("check of the structure", [&]() { CHECK(IsShareStructureOpen()); });
+	time("month of all companies", [&]() { RecordShareMonths(); SharesMonthlyLoop(); });
+	time("valuation of every company", [&]() { for (Company *c : Company::Iterate()) GetShareValuation(c); });
+}
+
+TEST_CASE("Shares - dividends owed by now cannot be sent or spent", "[shares]")
+{
+	ShareTestMarket t(3);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{5000}, Money{0}).Succeeded());
+	t[0]->cur_economy.income = 200000;
+	t[0]->dividend_paid = 100 * SHARE_DIVIDEND_UNITS;
+	CHECK(GetShareUnpaidDividends(t[0]) == 100000);
+	CHECK(GetShareFunds(t[0]->index) == t[0]->money - 100000);
+	_current_company = t[0]->index;
+	const Money all = GetShareFunds(t[0]->index);
+	const std::optional<Money> market = GetShareTransferPayment(t[0]->index, t[1]->index, all);
+	REQUIRE(market.has_value());
+	CHECK(Command<Commands::GiveMoney>::Do(DoCommandFlags{}, all, t[1]->index).Failed());
+}
+
+TEST_CASE("Shares - an agreement to send money counts once", "[shares]")
+{
+	ShareTestCompanies t(3);
+	t[0]->shares.Move(t[0]->index, t[1]->index, 3000);
+	t[0]->shares.Move(t[0]->index, t[2]->index, 3000);
+	_share_state.money_requests.push_back({1, t[0]->index, t[1]->index, 1, {t[1]->index, t[1]->index, t[0]->index}});
+	CHECK(GetShareMoneyVotes(_share_state.money_requests[0]) == 7000);
+	_share_state.money_requests.push_back({2, t[1]->index, t[0]->index, 1, {t[2]->index}});
+	AfterLoadShares();
+	REQUIRE(_share_state.money_requests.size() == 2);
+	CHECK(_share_state.money_requests[0].approved == std::vector<CompanyID>{t[1]->index});
+	CHECK(_share_state.money_requests[1].approved.empty());
+}
+
+/**
+ * A company raises its dividend through the months, its shares are sold at the higher rate, and it lowers it again.
+ * With \a friend_buys a second company of the same player buys the shares from the market before the raise, sells
+ * them after it and buys them back later, otherwise the company sells its own ones and buys them back. The same months
+ * pass with the same mood of the market whatever is done.
+ * @return Money of both companies at the end, less what they earned.
+ */
+static int64_t RaiseSellLower(bool trade, bool raise, bool friend_buys, uint32_t published, uint32_t sold, uint wait, uint32_t seed, uint *months_up)
+{
+	ShareTestMarket t(2);
+	_share_state.market_cash = 1000000000;
+	t[0]->money = 20000000;
+	t[1]->money = 100000000;
+	REQUIRE(RunAs<Commands::SharePublish>(0, published, Money{0}).Succeeded());
+	t[0]->share_history.assign(SHARE_HISTORY_MONTHS, {60000, 0, 0});
+
+	uint month = 0;
+	int64_t earned = 0;
+	auto pass = [&]() {
+		/* The dividend takes random numbers only while it rises, which must not change what follows. */
+		_random.SetSeed(seed * 1000 + month);
+		Earn(t[0], 60000);
+		earned += 60000;
+		PassMonth(month++);
+	};
+
+	const uint seller = friend_buys ? 1 : 0;
+	if (friend_buys) REQUIRE(MarketTrade(seller, 0, true, sold).Succeeded());
+	if (raise) REQUIRE(RunAs<Commands::ShareSetDividend>(0, uint8_t{100}).Succeeded());
+	uint up = 0;
+	for (uint i = 0; i < 100; i++) {
+		if (t[0]->dividend_paid < 100 * SHARE_DIVIDEND_UNITS) up++;
+		pass();
+	}
+	if (raise) CHECK(t[0]->dividend_paid == 100 * SHARE_DIVIDEND_UNITS);
+	if (months_up != nullptr) *months_up = up;
+
+	if (trade) REQUIRE(MarketTrade(seller, 0, false, sold).Succeeded());
+	REQUIRE(RunAs<Commands::ShareSetDividend>(0, uint8_t{35}).Succeeded());
+	for (uint i = 0; i < wait; i++) pass();
+	if (trade) REQUIRE(MarketTrade(seller, 0, true, sold).Succeeded());
+	/* The dividends of the running quarter are paid with its end. */
+	while (month % 3 != 0) pass();
+	return static_cast<int64_t>(t[0]->money + t[1]->money) - earned;
+}
+
+TEST_CASE("Shares - raising the dividend month by month, selling and lowering it does not gain", "[shares]")
+{
+	uint rounds = 0;
+	uint total_up = 0;
+	/* Best result against doing nothing, and against the same trades without the raise. */
+	int64_t best[2] = {INT64_MIN, INT64_MIN};
+	int64_t best_raise[2] = {INT64_MIN, INT64_MIN};
+	for (bool friend_buys : {false, true}) {
+		for (uint32_t sold : {100U, 1000U, 3000U, 10000U}) {
+			/* A company can only sell all of its own shares when it has not gone public with some of them before. */
+			if (!friend_buys && sold == 10000) continue;
+			const uint32_t published = friend_buys ? sold : 1000;
+			for (uint wait : {0U, 3U, 12U, 36U, 120U, 600U}) {
+				const uint32_t seed = 1000 + wait + sold;
+				uint up = 0;
+				const int64_t with = RaiseSellLower(true, true, friend_buys, published, sold, wait, seed, &up);
+				const int64_t nothing = RaiseSellLower(false, false, friend_buys, published, sold, wait, seed, nullptr);
+				const int64_t without = RaiseSellLower(true, false, friend_buys, published, sold, wait, seed, nullptr);
+				if (friend_buys && sold == 10000 && wait == 600) WARN("second company, all shares: the raise adds " << with - without << " to a round which loses " << nothing - with << " as a whole");
+				CHECK(with < nothing);
+				best[friend_buys] = std::max(best[friend_buys], (with - nothing) * 10000 / sold);
+				best_raise[friend_buys] = std::max(best_raise[friend_buys], with - without);
+				total_up += up;
+				rounds++;
+			}
+		}
+	}
+	/* 65 points at 2 a month on average. */
+	CHECK(total_up > rounds * 25);
+	CHECK(total_up < rounds * 45);
+	WARN("raising from 35% to 100% took " << total_up / rounds << " months on average");
+	WARN("best round against doing nothing, per 10000 shares: own shares " << best[0] << ", a second company " << best[1]);
+	WARN("most the raise adds to a sale and purchase which is made anyway: own shares " << best_raise[0] << ", a second company " << best_raise[1]);
+}
+
+/** Mood of the market and of one company, for the tests of the dividend rate. */
+struct ShareTestMood {
+	int32_t wave;
+	int32_t mood;
+	int32_t bubble;
+	int fluct; ///< Zero or less in a recession.
+};
+
+static constexpr ShareTestMood SHARE_TEST_MOODS[] = {
+	{0, 0, 0, 100}, {-600, -900, 0, -100}, {2000, 3000, 2000, 100}, {-600, 3000, 2000, 100}, {2000, -900, 0, 100}, {0, 20, 0, 100}, {0, -20, 0, -100},
+};
+
+TEST_CASE("Shares - the dividend rate changes a price by less than the difference of buying and selling", "[shares]")
+{
+	for (const ShareTestMood &m : SHARE_TEST_MOODS) {
+		const int64_t without = int64_t{GetShareMoodFactor(m.wave, m.mood, m.bubble, m.fluct <= 0)} * 1000;
+		for (uint32_t rate = 0; rate <= 100; rate++) {
+			const int64_t factor = GetShareRatedMoodFactor(m.wave, m.mood, m.bubble, m.fluct <= 0, rate * SHARE_DIVIDEND_UNITS);
+			CHECK(factor >= without * 970 / 1000);
+			CHECK(factor <= without * 1030 / 1000);
+			if (rate == SHARE_LISTING_DIVIDEND) CHECK(factor == without);
+		}
+	}
+	/* Without any speculation only the price factor acts: 0.98, 1 and 1.02. */
+	CHECK(GetShareRatedMoodFactor(0, 0, 0, false, 0) == 980000);
+	CHECK(GetShareRatedMoodFactor(0, 0, 0, false, 35 * SHARE_DIVIDEND_UNITS) == 1000000);
+	CHECK(GetShareRatedMoodFactor(0, 0, 0, false, 100 * SHARE_DIVIDEND_UNITS) == 1020000);
+	/* A speculation of 1% swings by 1.2% without dividend and by 0.8% with all of the profit paid. */
+	CHECK(GetShareRatedMoodFactor(0, 10, 0, false, 0) == 1012 * 980);
+	CHECK(GetShareRatedMoodFactor(0, 10, 0, false, 100 * SHARE_DIVIDEND_UNITS) == 1008 * 1020);
+}
+
+/** Money of the two companies of one player, after a trade and its reverse with the dividend rate changed in between. */
+enum class ShareRoundTrip : uint8_t {
+	OwnSellBuyBack,    ///< A company sells its own shares and buys them back.
+	FriendSellBuyBack, ///< A second company sells shares of the first and buys them back.
+	FriendBuySell,     ///< A second company buys shares of the first and sells them again.
+	IssueBuyBack,      ///< A company issues new shares and buys as many back.
+	IssueFriendBuys,   ///< A company issues new shares and a second company buys as many.
+	HoldingSellBuyBack, ///< A company sells its own shares while it holds those of another, whose rate changes.
+};
+
+static int64_t ShareRoundTripResult(ShareRoundTrip trip, const ShareTestMood &m, uint32_t first, uint32_t second, uint32_t shares, int64_t profit)
+{
+	ShareTestMarket t(3);
+	_settings_game.economy.share_speculation = true;
+	AutoRestoreBackup fluct{_economy.fluct, static_cast<decltype(_economy.fluct)>(m.fluct)};
+	_share_state.market_cash = 1000000000000;
+	for (Company *c : t.companies) {
+		c->shares_public = true;
+		c->share_history.assign(SHARE_HISTORY_MONTHS, {profit / 12, 0, 0});
+		c->share_mood = m.mood;
+		c->share_bubble = m.bubble;
+	}
+	_share_state.wave = m.wave;
+	/* Money in a price only adds to what is lost between buying and selling, so the company whose shares are traded
+	 * has none where a second company trades, and else as little as it needs to buy them back. */
+	const bool friend_trades = trip == ShareRoundTrip::FriendSellBuyBack || trip == ShareRoundTrip::FriendBuySell || trip == ShareRoundTrip::IssueFriendBuys;
+	t[0]->money = friend_trades ? 0 : 1000000 + 30 * profit;
+	t[1]->money = 1000000000000;
+	t[2]->money = 0;
+	/* Companies buying their own shares pay more the more of them others hold, so there are none for these. */
+	if (friend_trades) REQUIRE(t[0]->shares.Move(t[0]->index, SHARE_HOLDER_MARKET, 3000));
+	if (trip == ShareRoundTrip::FriendSellBuyBack) REQUIRE(t[0]->shares.Move(t[0]->index, t[1]->index, shares));
+	if (trip == ShareRoundTrip::HoldingSellBuyBack) {
+		/* A part of what the first company is worth are shares of the third. */
+		REQUIRE(t[2]->shares.Move(t[2]->index, t[0]->index, 4000));
+	}
+	/* The rate which counts is that of the company whose shares these are, or of the one held. */
+	Company *paying = trip == ShareRoundTrip::HoldingSellBuyBack ? t[2] : t[0];
+
+	const Money before = t[0]->money + t[1]->money;
+	paying->dividend_paid = first * SHARE_DIVIDEND_UNITS;
+	switch (trip) {
+		case ShareRoundTrip::OwnSellBuyBack:
+		case ShareRoundTrip::HoldingSellBuyBack:
+			REQUIRE(MarketTrade(0, 0, false, shares).Succeeded());
+			paying->dividend_paid = second * SHARE_DIVIDEND_UNITS;
+			REQUIRE(MarketTrade(0, 0, true, shares).Succeeded());
+			break;
+
+		case ShareRoundTrip::FriendSellBuyBack:
+			REQUIRE(MarketTrade(1, 0, false, shares).Succeeded());
+			paying->dividend_paid = second * SHARE_DIVIDEND_UNITS;
+			REQUIRE(MarketTrade(1, 0, true, shares).Succeeded());
+			break;
+
+		case ShareRoundTrip::FriendBuySell:
+			REQUIRE(MarketTrade(1, 0, true, shares).Succeeded());
+			paying->dividend_paid = second * SHARE_DIVIDEND_UNITS;
+			REQUIRE(MarketTrade(1, 0, false, shares).Succeeded());
+			break;
+
+		case ShareRoundTrip::IssueBuyBack:
+		case ShareRoundTrip::IssueFriendBuys: {
+			REQUIRE(RunAs<Commands::ShareIssue>(0, shares, Money{0}).Succeeded());
+			paying->dividend_paid = second * SHARE_DIVIDEND_UNITS;
+			const uint buyer = trip == ShareRoundTrip::IssueBuyBack ? 0 : 1;
+			REQUIRE(MarketTrade(buyer, 0, true, shares).Succeeded());
+			break;
+		}
+	}
+	return static_cast<int64_t>(t[0]->money + t[1]->money - before);
+}
+
+TEST_CASE("Shares - changing the dividend rate between a trade and its reverse never gains", "[shares]")
+{
+	int64_t best = INT64_MIN;
+	uint trips = 0;
+	for (ShareRoundTrip trip : {ShareRoundTrip::OwnSellBuyBack, ShareRoundTrip::FriendSellBuyBack, ShareRoundTrip::FriendBuySell,
+			ShareRoundTrip::IssueBuyBack, ShareRoundTrip::IssueFriendBuys, ShareRoundTrip::HoldingSellBuyBack}) {
+		for (const ShareTestMood &m : SHARE_TEST_MOODS) {
+			for (auto [high, low] : {std::pair<uint32_t, uint32_t>{100, 0}, {100, 35}, {35, 0}, {70, 10}}) {
+				for (uint32_t shares : {100U, 1000U, 3000U}) {
+					for (int64_t profit : {0, 720000, 100000000}) {
+						for (bool upwards : {false, true}) {
+							/* Selling at the high rate and buying back at the low one, or the other way round. */
+							const bool buys_first = trip == ShareRoundTrip::FriendBuySell;
+							const uint32_t first = buys_first != upwards ? low : high;
+							const uint32_t second = buys_first != upwards ? high : low;
+							CAPTURE(static_cast<int>(trip), m.wave, m.mood, m.bubble, m.fluct, first, second, shares, profit);
+							const int64_t result = ShareRoundTripResult(trip, m, first, second, shares, profit);
+							if (trip == ShareRoundTrip::IssueFriendBuys && profit == 0) {
+								/* A company with nothing counts as SHARE_MIN_VALUATION, which new shares are paid for. That
+								 * gives a little with or without a change of the rate. */
+								CHECK(result <= std::max<int64_t>(ShareRoundTripResult(trip, m, second, second, shares, profit), 0));
+								CHECK(result < SHARE_MIN_VALUATION / 10);
+							} else {
+								CHECK(result <= 0);
+								best = std::max(best, result);
+							}
+							trips++;
+						}
+					}
+				}
+			}
+		}
+	}
+	WARN(trips << " round trips with the rate changed at once, the best one gets " << best);
+}
+
+TEST_CASE("Shares - buyers pay on top and the market takes only so much a month", "[shares]")
+{
+	CHECK(AddShareBuyPremium(1000000, 0) == 1000000);
+	CHECK(AddShareBuyPremium(1000000, 35 * SHARE_DIVIDEND_UNITS) == 1035000);
+	CHECK(AddShareBuyPremium(1000000, 100 * SHARE_DIVIDEND_UNITS) == 1100000);
+	CHECK(GetShareIntakeLimit(10000, 0) == 500);
+	CHECK(GetShareIntakeLimit(10000, 35 * SHARE_DIVIDEND_UNITS) == 850);
+	CHECK(GetShareIntakeLimit(10000, 100 * SHARE_DIVIDEND_UNITS) == 1500);
+	CHECK(GetShareIntakeLimit(SHARES_MAX_ISSUED, 100 * SHARE_DIVIDEND_UNITS) == SHARES_MAX_ISSUED / 100 * 15);
+
+	ShareTestMarket t(2);
+	for (Company *c : t.companies) c->share_intake = 0;
+	_share_state.market_cash = 1000000000;
+	t[1]->money = 100000000;
+	/* Going public sets the rate which the limit follows from. */
+	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{851}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_INTAKE_LIMIT);
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{500}, Money{0}).Succeeded());
+	CHECK(GetShareIntakeRoom(t[0]) == 350);
+	/* Sales by others, by the company and new shares count together. */
+	REQUIRE(MarketTrade(1, 0, true, 400).Succeeded());
+	CHECK(GetShareIntakeRoom(t[0]) == 350);
+	CHECK(MarketTrade(1, 0, false, 351).GetErrorMessage() == STR_ERROR_SHARES_INTAKE_LIMIT);
+	REQUIRE(MarketTrade(1, 0, false, 100).Succeeded());
+	CHECK(MarketTrade(0, 0, false, 251).GetErrorMessage() == STR_ERROR_SHARES_INTAKE_LIMIT);
+	REQUIRE(MarketTrade(0, 0, false, 100).Succeeded());
+	CHECK(RunAs<Commands::ShareIssue>(0, uint32_t{151}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_INTAKE_LIMIT);
+	REQUIRE(RunAs<Commands::ShareIssue>(0, uint32_t{150}, Money{0}).Succeeded());
+	/* New shares of this month do not raise its limit. */
+	CHECK(GetShareIntakeRoom(t[0]) == 0);
+	CHECK(RunAs<Commands::ShareIssue>(0, uint32_t{1}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_INTAKE_LIMIT);
+	SharesMonthlyLoop();
+	CHECK(GetShareIntakeRoom(t[0]) == GetShareIntakeLimit(10150, t[0]->dividend_paid));
+
+	/* The market asks more of buyers the higher the rate is, and pays sellers nothing on top. */
+	t[0]->dividend_paid = 0;
+	const Money buy_low = GetShareBuyCost(t[0], 100);
+	const Money sell_low = GetShareSaleProceeds(t[0], t[1]->index, 100);
+	t[0]->dividend_paid = 100 * SHARE_DIVIDEND_UNITS;
+	CHECK(GetShareBuyCost(t[0], 100) > Money{MulDivShares(static_cast<int64_t>(buy_low), 1095, 1000, false)});
+	CHECK(GetShareSaleProceeds(t[0], t[1]->index, 100) < Money{MulDivShares(static_cast<int64_t>(sell_low), 1031, 1000, false)});
 }

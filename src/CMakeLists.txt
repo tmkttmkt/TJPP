@@ -508,6 +508,8 @@ add_files(
     share_gui.cpp
     share_gui.h
     share_market.cpp
+    share_solve.cpp
+    share_solve.h
     share_type.h
     signs.cpp
     signs_base.h

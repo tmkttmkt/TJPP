@@ -27,6 +27,7 @@ struct ShareOfferStructHandler final : public TypedSaveLoadStructHandler<ShareOf
 			NSL("shares",   SLE_CONDVAR_X(ShareOffer, shares, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
 			NSL("price",    SLE_VAR(ShareOffer, price,    SLE_INT64)),
 			NSL("approved", SLE_VAR(ShareOffer, approved, SLE_BOOL)),
+			NSL("max_payment", SLE_VAR(ShareOffer, max_payment, SLE_INT64)),
 		};
 		return description;
 	}

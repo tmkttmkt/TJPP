@@ -121,13 +121,20 @@ static uint GetShareRowHeight()
 }
 
 /** Number of lines of the information about a company. */
-static constexpr uint SHARE_INFO_LINES = 12;
+static constexpr uint SHARE_INFO_LINES = 13;
+
+/** Shares of a company the market still takes this month; going public sets the rate which this follows from. */
+static uint32_t GetShareWindowIntakeRoom(const Company *c)
+{
+	return c->shares_public ? GetShareIntakeRoom(c) : GetShareIntakeRoom(c, SHARE_LISTING_DIVIDEND * SHARE_DIVIDEND_UNITS);
+}
 
 /** Window with the shares of one company. */
 struct CompanySharesWindow : public Window {
 	Scrollbar *vscroll = nullptr;            ///< Scrollbar of the list of holders.
 	WidgetID query_widget = -1;              ///< Button which opened the query window.
 	CompanyID offer_buyer = CompanyID::Invalid(); ///< Company chosen as buyer of a bilateral offer.
+	uint32_t offer_removals = 0;                  ///< #GetShareRemovalCount when the buyer was chosen.
 	std::function<void()> confirmed_action;  ///< Command to send when the player agrees in the confirmation window.
 
 	CompanySharesWindow(WindowDesc &desc, WindowNumber window_number) : Window(desc)
@@ -213,13 +220,19 @@ struct CompanySharesWindow : public Window {
 		const uint32_t issued = c->shares.Issued();
 		const CompanyID parent = GetParentCompany(c->index);
 
-		line(GetString(c->shares_public ? STR_SHARES_STATE_PUBLIC : STR_SHARES_STATE_PRIVATE, c->dividend_rate, c->dividend_paid / (SHARE_DIVIDEND_UNITS / 100), 2));
+		/* The target of the dividend rate tells where the price is going, so only the company itself sees it. */
+		if (c->index == _local_company) {
+			line(GetString(c->shares_public ? STR_SHARES_STATE_PUBLIC : STR_SHARES_STATE_PRIVATE, c->dividend_rate, c->dividend_paid / (SHARE_DIVIDEND_UNITS / 100), 2));
+		} else {
+			line(GetString(c->shares_public ? STR_SHARES_STATE_PUBLIC_PAID : STR_SHARES_STATE_PRIVATE_PAID, c->dividend_paid / (SHARE_DIVIDEND_UNITS / 100), 2));
+		}
 		line(parent == CompanyID::Invalid() ? GetString(STR_SHARES_PARENT_NONE) : GetString(STR_SHARES_PARENT, parent));
 		line(GetString(STR_SHARES_PRICE, GetSharePrice(c, 100), market_shares, issued));
 		line(GetString(STR_SHARES_VALUATION, GetShareValuation(c), GetShareExpectedProfit(c)));
 
 		const uint32_t buyable = std::min(market_shares, GetShareTradeBlock(c));
-		const uint32_t sellable = std::min(issued - market_shares, GetShareTradeBlock(c));
+		const uint32_t room = GetShareWindowIntakeRoom(c);
+		const uint32_t sellable = std::min({issued - market_shares, GetShareTradeBlock(c), room});
 		/* Shares of a private company cannot be traded by others. */
 		const bool own = c->index == _local_company;
 		if (c->shares_public || (own && market_shares != 0)) {
@@ -227,14 +240,21 @@ struct CompanySharesWindow : public Window {
 					GetString(STR_SHARES_MARKET_BUY_PRICE, buyable, GetShareBuyTotal(c, _local_company, buyable).value_or(GetShareBuyCost(c, buyable))));
 		}
 		if (c->shares_public || own) {
-			line(sellable == 0 ? GetString(STR_SHARES_MARKET_SELL_NONE) :
-					GetString(STR_SHARES_MARKET_SELL_PRICE, sellable, GetShareSaleProceeds(c, sellable)));
+			/* The price can depend on who sells, so quote for the shares of this player where there are some. */
+			const uint32_t held = Company::IsValidID(_local_company) ? std::min(c->shares.Get(_local_company), sellable) : 0;
+			if (issued == market_shares) {
+				line(GetString(STR_SHARES_MARKET_SELL_NONE));
+			} else if (sellable != 0) {
+				line(GetString(STR_SHARES_MARKET_SELL_PRICE, held != 0 ? held : sellable, GetShareSaleProceeds(c, _local_company, held != 0 ? held : sellable)));
+			}
+			line(GetString(STR_SHARES_INTAKE_LEFT, room));
 		}
 		if (c->shares_public) {
-			line(GetString(STR_SHARES_PRIVATISATION_PRICE, ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(c), GetShareFlatPart(c, c->dividend_paid), issued, market_shares)));
+			line(GetString(STR_SHARES_PRIVATISATION_PRICE, GetShareMinimumPrivatisationPrice(c, market_shares)));
 		}
-		if (c->shares_public && own && SHARES_MAX_ISSUED - issued >= GetShareTradeBlock(c)) {
-			line(GetString(STR_SHARES_ISSUE_PRICE, GetShareTradeBlock(c), GetShareIssueProceeds(c, GetShareTradeBlock(c))));
+		const uint32_t issuable = std::min(GetShareTradeBlock(c), room);
+		if (c->shares_public && own && issuable != 0 && SHARES_MAX_ISSUED - issued >= issuable) {
+			line(GetString(STR_SHARES_ISSUE_PRICE, issuable, GetShareIssueProceeds(c, issuable)));
 		}
 		if (parent != CompanyID::Invalid() && c->share_issue_approver == parent && c->share_issue_approved != 0) {
 			line(GetString(STR_SHARES_NOTE_ISSUE_APPROVED, c->share_issue_approved));
@@ -327,14 +347,16 @@ struct CompanySharesWindow : public Window {
 			tender_private = IsShareActionPossible(TestShareCommand<Commands::ShareTenderCreate>(target, Money{SHARE_MAX_TENDER_PRICE}, true));
 			for (const Company *other : Company::Iterate()) {
 				if (other->index == _local_company) continue;
-				offer = IsShareActionPossible(TestShareCommand<Commands::ShareOfferCreate>(other->index, target, uint32_t{1}, Money{0}));
+				/* A company which may not give property away must ask at least this. */
+				offer = IsShareActionPossible(TestShareCommand<Commands::ShareOfferCreate>(other->index, target, uint32_t{1}, GetShareHoldingValue(c, 1)));
 				break;
 			}
 			dividend = target == _local_company;
 			/* A missing approval of the parent is explained by the error message. */
 			if (target == _local_company) {
 				const CommandCost test = TestShareCommand<Commands::ShareIssue>(uint32_t{1}, Money{0});
-				issue = IsShareActionPossible(test) || test.GetErrorMessage() == STR_ERROR_SHARES_ISSUE_APPROVAL || test.GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT;
+				issue = IsShareActionPossible(test) || test.GetErrorMessage() == STR_ERROR_SHARES_ISSUE_APPROVAL || test.GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT ||
+						test.GetErrorMessage() == STR_ERROR_SHARES_ISSUE_TOO_SMALL;
 			}
 			issue_approve = TestShareCommand<Commands::ShareIssueApprove>(target, uint32_t{0}).Succeeded();
 		}
@@ -386,7 +408,10 @@ struct CompanySharesWindow : public Window {
 	/** Ask whether a trade with these figures is wanted. */
 	void Confirm(EncodedString &&message, std::function<void()> action)
 	{
-		this->confirmed_action = std::move(action);
+		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. */
+		this->confirmed_action = [removed = GetShareRemovalCount(), action = std::move(action)]() {
+			if (removed == GetShareRemovalCount()) action();
+		};
 		ShowQuery(GetEncodedString(STR_SHARES_CONFIRM_CAPTION), std::move(message), this, [](Window *w, bool confirmed) {
 			if (confirmed) static_cast<CompanySharesWindow *>(w)->confirmed_action();
 		});
@@ -412,9 +437,9 @@ struct CompanySharesWindow : public Window {
 
 			case WID_CS_SELL:
 				if (this->IsPublishButton()) {
-					this->Query(widget, STR_SHARES_QUERY_PUBLISH, c->shares.Get(SHARE_HOLDER_MARKET) != 0 ? "0" : fmt::format("{}", c->shares.Issued() / 10));
+					this->Query(widget, STR_SHARES_QUERY_PUBLISH, c->shares.Get(SHARE_HOLDER_MARKET) != 0 ? "0" : fmt::format("{}", std::min(c->shares.Issued() / 10, GetShareWindowIntakeRoom(c))));
 				} else {
-					this->Query(widget, STR_SHARES_QUERY_SELL, fmt::format("{}", std::min(c->shares.Get(_local_company), GetShareTradeBlock(c))));
+					this->Query(widget, STR_SHARES_QUERY_SELL, fmt::format("{}", std::min({c->shares.Get(_local_company), GetShareTradeBlock(c), GetShareIntakeRoom(c)})));
 				}
 				break;
 
@@ -423,7 +448,7 @@ struct CompanySharesWindow : public Window {
 				break;
 
 			case WID_CS_TENDER_PRIVATE:
-				this->Query(widget, STR_SHARES_QUERY_TENDER, ShareAmountText(ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(c), GetShareFlatPart(c, c->dividend_paid), c->shares.Issued(), c->shares.Get(SHARE_HOLDER_MARKET))));
+				this->Query(widget, STR_SHARES_QUERY_TENDER, ShareAmountText(GetShareMinimumPrivatisationPrice(c, c->shares.Get(SHARE_HOLDER_MARKET))));
 				break;
 
 			case WID_CS_DIVIDEND:
@@ -468,6 +493,7 @@ struct CompanySharesWindow : public Window {
 		if (c == nullptr || !Company::IsValidID(buyer) || !Company::IsValidID(_local_company)) return;
 
 		this->offer_buyer = buyer;
+		this->offer_removals = GetShareRemovalCount();
 
 		/* Suggest all shares held, for what they are worth now. */
 		const uint32_t held = c->shares.Get(_local_company);
@@ -485,6 +511,7 @@ struct CompanySharesWindow : public Window {
 	{
 		if (this->query_widget != WID_CS_OFFER || !str1.has_value() || !str2.has_value()) return;
 		this->query_widget = -1;
+		if (this->offer_removals != GetShareRemovalCount()) return;
 
 		const auto shares = ParseShareCount(*str1);
 		const auto price = ParseShareAmount(*str2);
@@ -980,7 +1007,7 @@ struct ShareOffersWindow : public Window {
 		if (offer == nullptr && tender == nullptr && this->GetSelectedRequest() == nullptr) return GetString(STR_SHARES_SELECT_HINT);
 
 		if (offer != nullptr && offer->buyer == _local_company) {
-			const CommandCost test = TestShareCommand<Commands::ShareOfferRespond>(offer->id, ShareOfferAction::Accept);
+			const CommandCost test = TestShareCommand<Commands::ShareOfferRespond>(offer->id, ShareOfferAction::Accept, Money{INT64_MAX});
 			if (test.Failed() && test.GetErrorMessage() != INVALID_STRING_ID) return GetString(STR_SHARES_CANNOT_ACCEPT, test.GetErrorMessage());
 		}
 		if (tender != nullptr && tender->offerer != _local_company) {
@@ -1015,7 +1042,7 @@ struct ShareOffersWindow : public Window {
 		if (Company::IsValidID(_local_company)) {
 			if (const ShareOffer *o = this->GetSelectedOffer(); o != nullptr) {
 				auto possible = [o](ShareOfferAction action) {
-					return TestShareCommand<Commands::ShareOfferRespond>(o->id, action).Succeeded();
+					return TestShareCommand<Commands::ShareOfferRespond>(o->id, action, Money{INT64_MAX}).Succeeded();
 				};
 				accept = possible(ShareOfferAction::Accept);
 				reject = possible(ShareOfferAction::Reject);
@@ -1066,15 +1093,18 @@ struct ShareOffersWindow : public Window {
 	/** Ask whether a trade with these figures is wanted. */
 	void Confirm(EncodedString &&message, std::function<void()> action)
 	{
-		this->confirmed_action = std::move(action);
+		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. */
+		this->confirmed_action = [removed = GetShareRemovalCount(), action = std::move(action)]() {
+			if (removed == GetShareRemovalCount()) action();
+		};
 		ShowQuery(GetEncodedString(STR_SHARES_CONFIRM_CAPTION), std::move(message), this, [](Window *w, bool confirmed) {
 			if (confirmed) static_cast<ShareOffersWindow *>(w)->confirmed_action();
 		});
 	}
 
-	static void Respond(ShareOfferID id, ShareOfferAction action)
+	static void Respond(ShareOfferID id, ShareOfferAction action, Money max_total = Money{INT64_MAX})
 	{
-		Command<Commands::ShareOfferRespond>::Post(STR_ERROR_CAN_T_RESPOND_OFFER, id, action);
+		Command<Commands::ShareOfferRespond>::Post(STR_ERROR_CAN_T_RESPOND_OFFER, id, action, max_total);
 	}
 
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
@@ -1098,8 +1128,15 @@ struct ShareOffersWindow : public Window {
 			case WID_SO_ACCEPT: {
 				const ShareOffer *o = this->GetSelectedOffer();
 				if (o == nullptr) break;
-				this->Confirm(GetEncodedString(STR_SHARES_CONFIRM_ACCEPT, o->price, o->shares, o->target, o->target),
-						[id = o->id]() { Respond(id, ShareOfferAction::Accept); });
+				const CommandCost test = TestShareCommand<Commands::ShareOfferRespond>(o->id, ShareOfferAction::Accept, Money{INT64_MAX});
+				if (test.Failed()) {
+					Respond(o->id, ShareOfferAction::Accept);
+					break;
+				}
+				/* All which is paid, with the part of the market, is shown and is the limit. */
+				const Money cost = test.GetCost();
+				this->Confirm(GetEncodedString(STR_SHARES_CONFIRM_ACCEPT, cost, o->shares, o->target, o->target),
+						[id = o->id, cost]() { Respond(id, ShareOfferAction::Accept, cost); });
 				break;
 			}
 

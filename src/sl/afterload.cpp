@@ -2319,7 +2319,6 @@ bool AfterLoadGame()
 	}
 	/* Version 2 added the monthly figures and the paid dividend rate. */
 	if (SlXvIsFeatureMissing(XSLFI_SHARES, 2)) MigrateShareMarket();
-	SeedShareMarket();
 
 	/* The water class was moved/unified. */
 	if (IsSavegameVersionBefore(SLV_146)) {
@@ -4745,6 +4744,10 @@ bool AfterLoadGame()
 	_game_load_tick_skip_counter = TickSkipCounter();
 	_game_load_state_ticks = _state_ticks;
 	_game_load_time = time(nullptr);
+
+	/* The starting money of the stock market follows the inflation, which is complete only now. A game which already
+	 * had a stock market keeps its saved money, so that joining a network game changes nothing. */
+	if (SlXvIsFeatureMissing(XSLFI_SHARES)) SeedShareMarket();
 
 	/* Start the scripts. This MUST happen after everything else except
 	 * starting a new company. */

@@ -549,6 +549,8 @@ static const NamedSaveLoad _company_desc[] = {
 	NSL("share_issue_approved",           SLE_CONDVAR_X(CompanyProperties, share_issue_approved, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
 	NSL("share_issue_approver",           SLE_CONDVAR_X(CompanyProperties, share_issue_approver, SLE_UINT8, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
 	NSLT_STRUCTLIST<CompanyShareHistoryStructHandler>("share_history", SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2)),
+	NSL("share_intake",                   SLE_CONDVAR_X(CompanyProperties, share_intake, SLE_INT64, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_intake_issued",            SLE_CONDVAR_X(CompanyProperties, share_intake_issued, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
 
 	NSL("",                                 SLE_VAR(CompanyProperties, num_valid_stat_ent,    SLE_UINT8)), // Not required in table format
 

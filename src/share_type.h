@@ -26,6 +26,8 @@ static constexpr int64_t SHARE_MAX_VALUATION = 1000000000000000;       ///< High
 static constexpr int64_t SHARE_MAX_TENDER_PRICE = 1000000000000;       ///< Highest price per share of a tender offer.
 static constexpr uint8_t SHARE_LISTING_DIVIDEND = 35;                  ///< Dividend percentage when a company goes public.
 static constexpr uint32_t SHARE_DIVIDEND_UNITS = 10000;                ///< Units of the paid dividend rate per percent.
+static constexpr uint32_t SHARE_DIVIDEND_RAISE = 4;                    ///< Most points the paid dividend rate rises by in a month.
+static constexpr uint32_t SHARE_MIN_ISSUE_PROCEEDS = 100;              ///< Least money for new shares, so that rounding stays below 1%.
 static constexpr uint SHARE_HISTORY_MONTHS = 24;                       ///< Months of figures a valuation is based on.
 static constexpr uint32_t SHARE_CLAIM_UNITS = 1000000000;              ///< The whole of a company, for the part of the market in its money.
 

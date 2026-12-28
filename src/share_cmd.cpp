@@ -54,14 +54,18 @@ bool ShareOfferNeedsApproval(const ShareOffer &offer)
 
 /**
  * A company which may not give away money may not give away its property either, or it could found a subsidiary with
- * its money and hand that over. So it may only offer shares of other companies for at least what they are worth to it.
- * @param offer The bilateral offer.
+ * its money and hand that over. So it may only part with shares, its own ones too, for at least what they are worth to
+ * the company which gets them. Selling to the stock market is at the market price and not restricted.
+ * @param seller Company handing over the shares.
+ * @param target Company whose shares are handed over.
+ * @param shares Number of shares.
+ * @param price What the seller gets for all of them.
  * @return True if the price is too low.
  */
-static bool IsGivingAwayProperty(const ShareOffer &offer)
+static bool IsGivingAwayProperty(CompanyID seller, CompanyID target, uint32_t shares, Money price)
 {
-	if (offer.target == offer.seller || CanPayOutShareFunds(offer.seller)) return false;
-	return offer.price < GetShareHoldingValue(Company::Get(offer.target), offer.shares);
+	if (CanPayOutShareFunds(seller)) return false;
+	return price < GetShareHoldingValue(Company::Get(target), shares);
 }
 
 /**
@@ -84,10 +88,16 @@ CommandCost CmdShareOfferCreate(DoCommandFlags flags, CompanyID buyer, CompanyID
 
 	const auto open = std::ranges::count(_share_state.offers, seller->index, &ShareOffer::seller);
 	if (open >= MAX_SHARE_OFFERS_PER_COMPANY) return CommandCost(STR_ERROR_SHARES_TOO_MANY_OFFERS);
-	if (IsGivingAwayProperty({0, seller->index, buyer, target, shares, price, false})) return CommandCost(STR_ERROR_SHARES_TOO_CHEAP);
+	if (IsGivingAwayProperty(seller->index, target, shares, price)) return CommandCost(STR_ERROR_SHARES_TOO_CHEAP);
+
+	/* The seller agrees to what it has to pay to the market now. The offer cannot be accepted once that has risen. */
+	const std::optional<ShareTradePayments> market = GetShareTradePayments(t, buyer, seller->index, shares, price);
+	if (!market.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
 
 	if (flags.Test(DoCommandFlag::Execute)) {
-		_share_state.offers.push_back({_share_state.next_id++, seller->index, buyer, target, shares, price, false});
+		const ShareOfferID id = GetNextShareID();
+		_share_state.next_id = id + 1;
+		_share_state.offers.push_back({id, seller->index, buyer, target, shares, price, false, market->seller});
 		AddShareOfferNews(_share_state.offers.back());
 		InvalidateShareWindows();
 	}
@@ -99,9 +109,10 @@ CommandCost CmdShareOfferCreate(DoCommandFlags flags, CompanyID buyer, CompanyID
  * @param flags operation to perform
  * @param id the offer
  * @param action what to do with it
+ * @param max_total most to pay when accepting, with the payment to the market
  * @return the cost of this operation or an error
  */
-CommandCost CmdShareOfferRespond(DoCommandFlags flags, ShareOfferID id, ShareOfferAction action)
+CommandCost CmdShareOfferRespond(DoCommandFlags flags, ShareOfferID id, ShareOfferAction action, Money max_total)
 {
 	const Company *actor = GetShareTrader();
 	if (actor == nullptr || action >= ShareOfferAction::End) return CMD_ERROR;
@@ -141,16 +152,18 @@ CommandCost CmdShareOfferRespond(DoCommandFlags flags, ShareOfferID id, ShareOff
 			if (me != offer.buyer) return CommandCost(STR_ERROR_SHARES_NOT_YOUR_OFFER);
 			if (!CanTradeDirectly()) return CommandCost(STR_ERROR_SHARES_NO_DIRECT_TRADE);
 			if (offer.price > 0 && !CanPayOutShareFunds(me)) return CommandCost(STR_ERROR_SHARES_SUBSIDIARY_MONEY);
-			if (IsGivingAwayProperty(offer)) return CommandCost(STR_ERROR_SHARES_TOO_CHEAP);
+			if (IsGivingAwayProperty(offer.seller, offer.target, offer.shares, offer.price)) return CommandCost(STR_ERROR_SHARES_TOO_CHEAP);
 			Company *target = Company::Get(offer.target);
 			if (ShareOfferNeedsApproval(offer)) return CommandCost(STR_ERROR_SHARES_NEED_APPROVAL);
 			if (target->shares.Get(offer.seller) < offer.shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
-			if (!CanReceiveShares(me, offer.target, offer.shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
+			if (!CanReceiveShares(me, offer.seller, offer.target, offer.shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
 
 			/* A price away from the worth of the shares moves money, of which the market has to get its part. */
 			const std::optional<ShareTradePayments> market = GetShareTradePayments(target, me, offer.seller, offer.shares, offer.price);
 			if (!market.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
+			if (market->seller > offer.max_payment) return CommandCost(STR_ERROR_SHARES_PAYMENT_ROSE);
 			const Money cost = offer.price + market->buyer;
+			if (cost > max_total) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
 			if (cost > GetShareFunds(me)) return CommandCost(STR_ERROR_SHARES_OWN_FUNDS);
 			if (market->seller > GetShareFunds(offer.seller) + offer.price) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
 
@@ -185,11 +198,10 @@ CommandCost CmdSharePublish(DoCommandFlags flags, uint32_t shares, Money min_tot
 	if (c->age_years < _settings_game.economy.min_years_for_shares) return CommandCost(STR_ERROR_PROTECTED);
 	if (c->shares.Get(c->index) < shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
 
-	const uint32_t market_shares = c->shares.Get(SHARE_HOLDER_MARKET);
 	/* The dividend of a company going public starts at the usual rate, which the price of the sale counts with. */
 	const uint32_t paid = SHARE_LISTING_DIVIDEND * SHARE_DIVIDEND_UNITS;
-	const Money proceeds = ShareMarketSellProceeds(GetShareValuation(c, paid), GetShareFlatPart(c, paid), c->shares.Issued(), market_shares, shares) +
-			GetShareAccruedDividend(c, shares, paid);
+	if (shares > GetShareIntakeRoom(c, paid)) return CommandCost(STR_ERROR_SHARES_INTAKE_LIMIT);
+	const Money proceeds = GetShareSaleProceeds(c, c->index, shares, paid);
 	if (_share_state.market_cash < proceeds) return CommandCost(STR_ERROR_SHARES_MARKET_FUNDS);
 	if (proceeds < min_total) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
 
@@ -198,6 +210,7 @@ CommandCost CmdSharePublish(DoCommandFlags flags, uint32_t shares, Money min_tot
 		c->dividend_rate = SHARE_LISTING_DIVIDEND;
 		c->dividend_paid = SHARE_LISTING_DIVIDEND * SHARE_DIVIDEND_UNITS;
 		_share_state.market_cash -= proceeds;
+		c->share_intake += shares;
 		TransferShares(c, c->index, SHARE_HOLDER_MARKET, shares);
 		/* Going public without selling moves no shares. */
 		InvalidateWindowData(WindowClass::Company, c->index);
@@ -228,7 +241,7 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
 	const uint32_t issued = t->shares.Issued();
 	if (buy) {
 		if (market_shares < shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
-		if (!CanReceiveShares(me, target, shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
+		if (!CanReceiveShares(me, SHARE_HOLDER_MARKET, target, shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
 		const std::optional<Money> total = GetShareBuyTotal(t, me, shares);
 		if (!total.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
 		const Money cost = *total;
@@ -243,12 +256,14 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
 	}
 
 	if (t->shares.Get(me) < shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
-	const Money proceeds = GetShareSaleProceeds(t, shares);
+	if (shares > GetShareIntakeRoom(t)) return CommandCost(STR_ERROR_SHARES_INTAKE_LIMIT);
+	const Money proceeds = GetShareSaleProceeds(t, me, shares);
 	if (_share_state.market_cash < proceeds) return CommandCost(STR_ERROR_SHARES_MARKET_FUNDS);
 	if (proceeds < limit) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
 
 	if (flags.Test(DoCommandFlag::Execute)) {
 		_share_state.market_cash -= proceeds;
+		t->share_intake += shares;
 		TransferShares(t, me, SHARE_HOLDER_MARKET, shares);
 	}
 	return CommandCost(ExpensesType::Other, -proceeds);
@@ -277,20 +292,21 @@ CommandCost CmdShareTenderCreate(DoCommandFlags flags, CompanyID target, Money p
 		if (other.offerer == me && other.target == target) return CommandCost(STR_ERROR_SHARES_TENDER_EXISTS);
 	}
 
-	const ShareTender tender{_share_state.next_id, me, target, price, go_private, SHARE_TENDER_MONTHS, t->shares.Get(SHARE_HOLDER_MARKET)};
+	const ShareTender tender{GetNextShareID(), me, target, price, go_private, SHARE_TENDER_MONTHS, t->shares.Get(SHARE_HOLDER_MARKET)};
 	const Money funds = GetShareFunds(me);
 
 	if (go_private) {
 		if (!CanTradeDirectly() && HasOtherCompanyShareholders(t, me)) return CommandCost(STR_ERROR_SHARES_NO_DIRECT_TRADE);
-		const uint32_t missing = t->shares.Issued() - t->shares.Get(me);
-		if (price < ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(t), GetShareFlatPart(t, t->dividend_paid), t->shares.Issued(), tender.market_float)) return CommandCost(STR_ERROR_SHARES_PRICE_TOO_LOW);
-		if (funds < price * missing) return CommandCost(STR_ERROR_SHARES_TENDER_FUNDS);
-		if (!CanReceiveShares(me, target, missing)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
+		/* The shares the company holds itself are not forced from it. */
+		const uint32_t missing = t->shares.Issued() - t->shares.Get(me) - (me == target ? 0 : t->shares.Get(target));
+		if (price < GetShareMinimumPrivatisationPrice(t, tender.market_float)) return CommandCost(STR_ERROR_SHARES_PRICE_TOO_LOW);
+		if (missing != 0 && (price > Money{INT64_MAX / 8 / missing} || funds < price * missing)) return CommandCost(STR_ERROR_SHARES_TENDER_FUNDS);
+		if (!CanSqueezeOutShares(me, target)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
 	}
 
 	const TenderSettlement plan = PlanTenderSettlement(tender, funds);
 	if (flags.Test(DoCommandFlag::Execute)) {
-		_share_state.next_id++;
+		_share_state.next_id = tender.id + 1;
 		_share_state.tenders.push_back(tender);
 		/* Before the settlement, which may buy the shares of the player at once. */
 		AddShareTenderNews(tender);
@@ -332,12 +348,14 @@ CommandCost CmdShareTenderRespond(DoCommandFlags flags, ShareOfferID id, ShareTe
 	Company *target = Company::Get(tender.target);
 	if (shares == 0) shares = target->shares.Get(me);
 	if (shares == 0 || target->shares.Get(me) < shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
-	if (!CanReceiveShares(tender.offerer, tender.target, shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
+	if (!CanReceiveShares(tender.offerer, me, tender.target, shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);
 
 	/* The offering company may have got other shareholders since it made the offer. */
 	if (!CanPayOutShareFunds(tender.offerer)) return CommandCost(STR_ERROR_SHARES_SUBSIDIARY_MONEY);
 
+	if (tender.price > Money{INT64_MAX / 8 / shares}) return CommandCost(STR_ERROR_SHARES_TENDER_FUNDS);
 	const Money payment = tender.price * shares;
+	if (IsGivingAwayProperty(me, tender.target, shares, payment)) return CommandCost(STR_ERROR_SHARES_TOO_CHEAP);
 	const std::optional<ShareTradePayments> market = GetShareTradePayments(target, tender.offerer, me, shares, payment);
 	if (!market.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
 	if (GetShareFunds(tender.offerer) < payment + market->buyer) return CommandCost(STR_ERROR_SHARES_TENDER_FUNDS);
@@ -348,10 +366,16 @@ CommandCost CmdShareTenderRespond(DoCommandFlags flags, ShareOfferID id, ShareTe
 		_share_state.market_cash += market->buyer + market->seller;
 		SubtractMoneyFromCompany(tender.offerer, CommandCost(ExpensesType::Other, payment + market->buyer));
 
-		/* This may have brought the offering company over the threshold for a squeeze-out. */
+		/* This may have brought the offering company over the threshold for a squeeze-out. The price of the other
+		 * holders follows from what companies have, so the seller has its money by then. The framework hands it over
+		 * only after the command, therefore it is added for the time of the settlement. */
+		Company *seller = Company::Get(me);
+		const Money received = payment - market->seller;
+		seller->money += received;
 		const TenderSettlement plan = PlanTenderSettlement(tender, GetShareFunds(tender.offerer));
 		ApplyTenderSettlement(tender, plan);
 		if (plan.cost + plan.market_payment != 0) SubtractMoneyFromCompany(tender.offerer, CommandCost(ExpensesType::Other, plan.cost + plan.market_payment));
+		seller->money -= received;
 	}
 	return CommandCost(ExpensesType::Other, market->seller - payment);
 }
@@ -375,13 +399,19 @@ CommandCost CmdShareIssue(DoCommandFlags flags, uint32_t shares, Money min_total
 		return CommandCost(STR_ERROR_SHARES_ISSUE_APPROVAL);
 	}
 
+	if (shares > GetShareIntakeRoom(c)) return CommandCost(STR_ERROR_SHARES_INTAKE_LIMIT);
+
 	const Money proceeds = GetShareIssueProceeds(c, shares);
+	/* The money is rounded down, which many small issues must not turn into more shares for the same money. */
+	if (proceeds < Money{SHARE_MIN_ISSUE_PROCEEDS}) return CommandCost(STR_ERROR_SHARES_ISSUE_TOO_SMALL);
 	if (_share_state.market_cash < proceeds) return CommandCost(STR_ERROR_SHARES_MARKET_FUNDS);
-	if (proceeds < min_total || proceeds <= 0) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
+	if (proceeds < min_total) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
 
 	if (flags.Test(DoCommandFlag::Execute)) {
 		if (parent != CompanyID::Invalid()) c->share_issue_approved -= shares;
 		_share_state.market_cash -= proceeds;
+		c->share_intake += shares;
+		c->share_intake_issued += shares;
 		IssueShares(c, shares);
 	}
 	return CommandCost(ExpensesType::Other, -proceeds);
@@ -460,7 +490,7 @@ static CommandCost DoShareMoneyRequest(DoCommandFlags flags, CompanyID dest, Mon
 
 	if (!_settings_game.economy.give_money || !Company::IsValidID(dest) || dest == me) return CMD_ERROR;
 	if (CanPayOutShareFunds(me)) return CommandCost(STR_ERROR_SHARES_NO_VOTE_NEEDED);
-	ShareMoneyRequest request{_share_state.next_id, me, dest, amount, {}};
+	ShareMoneyRequest request{GetNextShareID(), me, dest, amount, {}};
 	const CommandCost ready = CheckShareMoneyRequest(request);
 	if (ready.Failed()) return ready;
 	if (with_parent) {
@@ -470,7 +500,7 @@ static CommandCost DoShareMoneyRequest(DoCommandFlags flags, CompanyID dest, Mon
 	}
 
 	if (flags.Test(DoCommandFlag::Execute)) {
-		_share_state.next_id++;
+		_share_state.next_id = request.id + 1;
 		std::erase_if(_share_state.money_requests, mine);
 		if (IsShareMoneyVotePassed(request)) {
 			ExecuteShareMoneyRequest(request);

@@ -2477,6 +2477,8 @@ STR_COMPANY_VIEW_SHARES_TOOLTIP                                 :{BLACK}Show who
 STR_SHARES_CAPTION                                              :{WHITE}Shares of {COMPANY} {COMPANY_NUM}
 STR_SHARES_STATE_PUBLIC                                         :{BLACK}Public company. Dividend target: {WHITE}{COMMA}%{BLACK}, paid: {WHITE}{DECIMAL}%
 STR_SHARES_STATE_PRIVATE                                        :{BLACK}Private company. Dividend target: {WHITE}{COMMA}%{BLACK}, paid: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PUBLIC_PAID                                    :{BLACK}Public company. Dividend paid: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PRIVATE_PAID                                   :{BLACK}Private company. Dividend paid: {WHITE}{DECIMAL}%
 STR_SHARES_PARENT                                               :{BLACK}Parent company: {WHITE}{COMPANY}
 STR_SHARES_PARENT_NONE                                          :{BLACK}Parent company: {WHITE}none
 STR_SHARES_PRICE                                                :{BLACK}Price of 100 shares: {WHITE}{CURRENCY_LONG}{BLACK}  Shares on the market: {WHITE}{COMMA}{BLACK} of {WHITE}{COMMA}
@@ -2484,6 +2486,7 @@ STR_SHARES_MARKET_BUY_PRICE                                     :{BLACK}Buying {
 STR_SHARES_MARKET_BUY_NONE                                      :{BLACK}The market has no shares to sell
 STR_SHARES_MARKET_SELL_PRICE                                    :{BLACK}Selling {COMMA} shares to the market pays {WHITE}{CURRENCY_LONG}
 STR_SHARES_MARKET_SELL_NONE                                     :{BLACK}The market holds all shares already
+STR_SHARES_INTAKE_LEFT                                          :{BLACK}The market takes {WHITE}{COMMA}{BLACK} more shares this month
 STR_SHARES_PRIVATISATION_PRICE                                  :{BLACK}Lowest price per share to take it private: {WHITE}{CURRENCY_LONG}
 STR_SHARES_MARKET_CASH                                          :{BLACK}Money of the stock market: {WHITE}{CURRENCY_LONG}
 STR_SHARES_OWN                                                  :{BLACK}Your company holds {WHITE}{COMMA}{BLACK} shares and can pay {WHITE}{CURRENCY_LONG}{BLACK} without borrowed money
@@ -2510,7 +2513,7 @@ STR_SHARES_TENDER_PRIVATE_TOOLTIP                               :{BLACK}Tender o
 STR_SHARES_OFFER_BUTTON                                         :{BLACK}Offer to company
 STR_SHARES_OFFER_TOOLTIP                                        :{BLACK}Offer shares your company holds to another company for a price of your choice
 STR_SHARES_DIVIDEND_BUTTON                                      :{BLACK}Dividend
-STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}Set the target part of the quarterly profit paid to the other shareholders. The paid rate moves towards it by 2% of the difference each month
+STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}Set the target part of the quarterly profit paid to the other shareholders. The paid rate rises towards it by 0 to 4 points each month, and falls by 2% of the difference. Only your company sees the target. A higher paid rate lets the market take more shares a month, calms speculation, changes the price by at most 3% and adds up to 10% to buying from the market
 STR_SHARES_MARKET_BUTTON                                        :{BLACK}Stock market
 STR_SHARES_MARKET_TOOLTIP                                       :{BLACK}Show the share prices of all companies
 
@@ -2590,7 +2593,7 @@ STR_ERROR_SHARES_TOO_MANY_OFFERS                                :{WHITE}... too 
 STR_ERROR_SHARES_NO_OFFER                                       :{WHITE}... there is no such share offer
 STR_ERROR_SHARES_NOT_YOUR_OFFER                                 :{WHITE}... this offer is not yours to answer in this way
 STR_ERROR_SHARES_NEED_APPROVAL                                  :{WHITE}... the company is private and has not approved this transfer
-STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... two companies would become parents of each other
+STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... companies would own each other in a circle
 STR_ERROR_SHARES_ALREADY_PUBLIC                                 :{WHITE}... the company is public already
 STR_ERROR_SHARES_NOT_PUBLIC                                     :{WHITE}... the company is not public
 STR_ERROR_SHARES_MARKET_FUNDS                                   :{WHITE}... the stock market does not have enough money
@@ -2602,6 +2605,9 @@ STR_ERROR_SHARES_OWN_FUNDS                                      :{WHITE}... borr
 STR_ERROR_SHARES_NO_DIRECT_TRADE                                :{WHITE}... companies cannot trade shares with each other while giving money is disabled
 STR_ERROR_SHARES_SUBSIDIARY_MONEY                               :{WHITE}This needs two thirds of the own shares. Money can still be sent with the approval of the shareholders
 STR_ERROR_SHARES_TOO_CHEAP                                      :{WHITE}A company with other shareholders cannot part with shares below their book value
+STR_ERROR_SHARES_PAYMENT_ROSE                                   :{WHITE}... the seller would now have to pay the stock market more than when the offer was made
+STR_ERROR_SHARES_ISSUE_TOO_SMALL                                :{WHITE}... so few new shares would bring too little money
+STR_ERROR_SHARES_INTAKE_LIMIT                                   :{WHITE}... the stock market does not take that many shares of this company this month
 STR_ERROR_SHARES_GUEST                                          :{WHITE}Only a parent company holding every share may do this
 STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... you do not hold every share of this company
 STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... there can be no more companies

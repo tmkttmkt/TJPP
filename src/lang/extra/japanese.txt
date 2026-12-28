@@ -170,6 +170,8 @@ STR_COMPANY_VIEW_SHARES_TOOLTIP                                 :{BLACK}この�
 STR_SHARES_CAPTION                                              :{WHITE}{0:COMPANY}の株 {1:COMPANY_NUM}
 STR_SHARES_STATE_PUBLIC                                         :{BLACK}公開会社　配当の目標: {WHITE}{COMMA}%{BLACK}　実際: {WHITE}{DECIMAL}%
 STR_SHARES_STATE_PRIVATE                                        :{BLACK}非公開会社　配当の目標: {WHITE}{COMMA}%{BLACK}　実際: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PUBLIC_PAID                                    :{BLACK}公開会社　配当の実際の率: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PRIVATE_PAID                                   :{BLACK}非公開会社　配当の実際の率: {WHITE}{DECIMAL}%
 STR_SHARES_PARENT                                               :{BLACK}親会社: {WHITE}{COMPANY}
 STR_SHARES_PARENT_NONE                                          :{BLACK}親会社: {WHITE}なし
 STR_SHARES_PRICE                                                :{BLACK}株価(100株): {WHITE}{CURRENCY_LONG}{BLACK}　市場の保有: {WHITE}{COMMA}{BLACK}株 / 発行 {WHITE}{COMMA}{BLACK}株
@@ -177,6 +179,7 @@ STR_SHARES_MARKET_BUY_PRICE                                     :{BLACK}市場�
 STR_SHARES_MARKET_BUY_NONE                                      :{BLACK}市場に売る株はありません
 STR_SHARES_MARKET_SELL_PRICE                                    :{BLACK}市場へ{COMMA}株を売る値段: {WHITE}{CURRENCY_LONG}
 STR_SHARES_MARKET_SELL_NONE                                     :{BLACK}全ての株を市場が持っています
+STR_SHARES_INTAKE_LEFT                                          :{BLACK}市場が今月あと引き受ける株数: {WHITE}{COMMA}{BLACK}株
 STR_SHARES_PRIVATISATION_PRICE                                  :{BLACK}非公開化の最低価格(1株): {WHITE}{CURRENCY_LONG}
 STR_SHARES_MARKET_CASH                                          :{BLACK}市場の資金: {WHITE}{CURRENCY_LONG}
 STR_SHARES_OWN                                                  :{BLACK}自社の保有: {WHITE}{COMMA}株{BLACK}　株に使える資金(借入金を除く): {WHITE}{CURRENCY_LONG}
@@ -203,7 +206,7 @@ STR_SHARES_TENDER_PRIVATE_TOOLTIP                               :{BLACK}3分の2
 STR_SHARES_OFFER_BUTTON                                         :{BLACK}相手に提示
 STR_SHARES_OFFER_TOOLTIP                                        :{BLACK}自社が持つ株を、相手と値段を決めて提示します(相対取引)
 STR_SHARES_DIVIDEND_BUTTON                                      :{BLACK}配当率
-STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}他の株主へ払う四半期利益の割合の目標を設定します。実際の割合は毎月、差の2%ずつ目標へ寄ります
+STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}他の株主へ払う四半期利益の割合の目標を設定します。実際の割合は、上げるときは毎月0〜4ポイントずつ、下げるときは差の2%ずつ目標へ寄ります。目標は自社にだけ表示されます。実際の率が高いほど、市場が月に引き受ける株が増え、投機の揺れが小さくなり、株価が最大3%変わり、市場から買う値段が最大10%上乗せされます
 STR_SHARES_MARKET_BUTTON                                        :{BLACK}株式市場
 STR_SHARES_MARKET_TOOLTIP                                       :{BLACK}全ての会社の株価を表示します
 
@@ -283,7 +286,7 @@ STR_ERROR_SHARES_TOO_MANY_OFFERS                                :{WHITE}... 未�
 STR_ERROR_SHARES_NO_OFFER                                       :{WHITE}... 該当する提示がありません
 STR_ERROR_SHARES_NOT_YOUR_OFFER                                 :{WHITE}... この提示に対してその操作はできません
 STR_ERROR_SHARES_NEED_APPROVAL                                  :{WHITE}... 非公開会社であり、発行会社の承認がありません
-STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... 親子関係が循環します
+STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... 会社どうしの持ち合いが循環して閉じます
 STR_ERROR_SHARES_ALREADY_PUBLIC                                 :{WHITE}... 既に公開会社です
 STR_ERROR_SHARES_NOT_PUBLIC                                     :{WHITE}... 公開会社ではありません
 STR_ERROR_SHARES_MARKET_FUNDS                                   :{WHITE}... 市場の資金が足りません
@@ -294,7 +297,10 @@ STR_ERROR_SHARES_TENDER_FUNDS                                   :{WHITE}... 買�
 STR_ERROR_SHARES_OWN_FUNDS                                      :{WHITE}... 借入金は株の代金に使えません
 STR_ERROR_SHARES_NO_DIRECT_TRADE                                :{WHITE}... 送金が無効な設定では、会社どうしで株を取引できません
 STR_ERROR_SHARES_SUBSIDIARY_MONEY                               :{WHITE}自社株が3分の2に満たない会社はできません。送金は持ち主の承認があればできます
-STR_ERROR_SHARES_TOO_CHEAP                                      :{WHITE}他の株主がいる会社は、他社の株を純資産より安く譲れません
+STR_ERROR_SHARES_TOO_CHEAP                                      :{WHITE}他の株主がいる会社は、株を持ち分の価値より安く譲れません
+STR_ERROR_SHARES_PAYMENT_ROSE                                   :{WHITE}... 売り手が市場へ払う額が、提示した時より増えています
+STR_ERROR_SHARES_ISSUE_TOO_SMALL                                :{WHITE}... 株数が少なすぎて、受け取る額が足りません
+STR_ERROR_SHARES_INTAKE_LIMIT                                   :{WHITE}... 市場が今月この会社の株を引き受ける量を超えています
 STR_ERROR_SHARES_GUEST                                          :{WHITE}全株を持つ親会社の人でないと、この操作はできません
 STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... この会社の全株は持っていません
 STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... これ以上会社を増やせません

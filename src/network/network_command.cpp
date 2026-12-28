@@ -12,7 +12,9 @@
 #include "network_client.h"
 #include "network_server.h"
 #include "../command_func.h"
+#include "../company_base.h"
 #include "../company_func.h"
+#include "../console_func.h"
 #include "../error_func.h"
 #include "../settings_type.h"
 
@@ -161,6 +163,14 @@ static void DistributeCommandPacket(CommandPacket cp, const NetworkClientSocket 
 	_local_execution_queue.push_back(std::move(cp));
 }
 
+/** Test whether the server may have one company more, counting those which are about to be founded. */
+static bool IsRoomForAnotherCompany()
+{
+	const size_t founding = std::ranges::count(_local_execution_queue, Commands::ShareFoundSubsidiary,
+			[](const CommandPacket &p) { return p.command_container.cmd; });
+	return Company::GetNumItems() + founding < _settings_client.network.max_companies;
+}
+
 /**
  * "Send" a particular CommandQueue to all clients.
  * @param queue The queue of commands that has to be distributed.
@@ -189,6 +199,18 @@ static void DistributeQueue(CommandQueue &queue, const NetworkClientSocket *owne
 
 		/* Limit the number of commands per client per tick. */
 		if (--to_go < 0) break;
+
+		/* The number of companies was checked when the command arrived, but further companies may be on their way by
+		 * then. Only the server knows the limit, so it must not pass such a command on. */
+		if (cp->command_container.cmd == Commands::ShareFoundSubsidiary && !IsRoomForAnotherCompany()) {
+			if (owner == nullptr) {
+				IConsolePrint(CC_ERROR, "Cannot create new company, server full");
+			} else {
+				NetworkServerSendChat(NetworkAction::ServerMessage, NetworkChatDestinationType::Client, to_underlying(cp->client_id), "cannot create new company, server full", ClientID::Server);
+			}
+			cp = queue.erase(cp);
+			continue;
+		}
 
 		NetworkAdminCmdLogging(owner, *cp);
 		DistributeCommandPacket(std::move(*cp), owner);

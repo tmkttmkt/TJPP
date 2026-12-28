@@ -140,6 +140,41 @@ StringID GetShareCommandRefusal(Commands cmd)
 	return STR_NULL;
 }
 
+/**
+ * Most shares of a company the stock market takes in a month: 5% of them, and as much as a tenth of the dividend rate
+ * on top, so between 5% and 15%. Going public, the company selling its own shares, new shares and other holders selling
+ * all count towards it.
+ * @param issued Issued shares of the company.
+ * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
+ * @return The number of shares.
+ */
+uint32_t GetShareIntakeLimit(uint32_t issued, uint32_t paid)
+{
+	static constexpr uint64_t UNITS = SHARE_DIVIDEND_UNITS;
+	const uint64_t part = 500 * UNITS + 10 * std::min<uint64_t>(paid, 100 * UNITS);
+	return static_cast<uint32_t>(issued * part / (10000 * UNITS));
+}
+
+/**
+ * Shares of a company the stock market still takes this month.
+ * @param c The company.
+ * @param paid Paid dividend rate to count with.
+ * @return The number of shares.
+ */
+uint32_t GetShareIntakeRoom(const Company *c, uint32_t paid)
+{
+	/* New shares of this month do not raise the limit of this month. */
+	const uint32_t issued = c->shares.Issued() - std::min(c->share_intake_issued, c->shares.Issued());
+	const int64_t room = int64_t{GetShareIntakeLimit(issued, paid)} - c->share_intake;
+	return static_cast<uint32_t>(Clamp<int64_t>(room, 0, SHARES_MAX_ISSUED));
+}
+
+/** Shares of a company the stock market still takes this month at its dividend rate of now. */
+uint32_t GetShareIntakeRoom(const Company *c)
+{
+	return GetShareIntakeRoom(c, c->dividend_paid);
+}
+
 /** Shares of a company which companies hold, itself included. These are the ones which vote. */
 static uint32_t GetShareCompanyHeld(const Company *c)
 {
@@ -186,8 +221,9 @@ uint32_t GetShareMoneyVotes(const ShareMoneyRequest &request)
 	const Company *c = Company::GetIfValid(request.sender);
 	if (c == nullptr) return 0;
 	uint32_t shares = c->shares.Get(request.sender);
-	for (CompanyID holder : request.approved) {
-		if (holder != request.sender) shares += c->shares.Get(holder);
+	for (auto it = request.approved.begin(); it != request.approved.end(); ++it) {
+		/* Each company has one vote, also when the list names it twice. */
+		if (*it != request.sender && std::find(request.approved.begin(), it, *it) == it) shares += c->shares.Get(*it);
 	}
 	return shares;
 }
@@ -278,21 +314,47 @@ CompanyID GetParentCompany(CompanyID company)
 }
 
 /**
- * Test whether a holder may receive more shares of a company without becoming the parent of one of its own parents.
- * @param holder Receiver of the shares.
- * @param target Company whose shares are received.
- * @param shares Number of additional shares.
- * @return True if no parent cycle would be created.
+ * Find the companies of which some share can be traced to the stock market or to a company's own shares, through the
+ * companies holding it. The others hold each other with nothing left for anybody outside; what they are worth is not
+ * determined then.
+ * @return For each company number, whether it is one of the former. True for unused numbers.
  */
-bool CanReceiveShares(CompanyID holder, CompanyID target, uint32_t shares)
+static std::array<bool, MAX_COMPANIES> GetShareOpenCompanies()
 {
-	if (holder == target || holder >= MAX_COMPANIES) return true;
+	std::array<bool, MAX_COMPANIES> open;
+	open.fill(true);
+	std::vector<const Company *> closed;
+	for (const Company *c : Company::Iterate()) {
+		if (c->shares.Get(c->index) != 0 || c->shares.Get(SHARE_HOLDER_MARKET) != 0) continue;
+		open[c->index.base()] = false;
+		closed.push_back(c);
+	}
 
-	const Company *c = Company::GetIfValid(target);
-	if (c == nullptr) return false;
-	if ((static_cast<uint64_t>(c->shares.Get(holder)) + shares) * 2 <= c->shares.Total()) return true;
+	bool changed = true;
+	while (changed) {
+		changed = false;
+		for (const Company *c : closed) {
+			if (open[c->index.base()]) continue;
+			for (const ShareHolding &h : c->shares.Holdings()) {
+				if (h.holder >= MAX_COMPANIES || !open[h.holder.base()]) continue;
+				open[c->index.base()] = true;
+				changed = true;
+				break;
+			}
+		}
+	}
+	return open;
+}
 
-	/* The holder becomes the parent, so the target must not be above it already. */
+/** Test whether every company has a share which leads out of the holdings of companies, see #GetShareOpenCompanies. */
+bool IsShareStructureOpen()
+{
+	return std::ranges::all_of(GetShareOpenCompanies(), [](bool open) { return open; });
+}
+
+/** Test whether the holder is not below the target, so that it can become its parent. */
+static bool CanBecomeShareParent(CompanyID holder, CompanyID target)
+{
 	CompanyID ancestor = holder;
 	for (uint i = 0; i < MAX_COMPANIES && ancestor != CompanyID::Invalid(); i++) {
 		if (ancestor == target) return false;
@@ -302,16 +364,65 @@ bool CanReceiveShares(CompanyID holder, CompanyID target, uint32_t shares)
 }
 
 /**
- * Get the money a company may use to pay for shares. Borrowed money does not count, as with giving money. Otherwise
- * a company could move its loan to another company with a share deal and then let itself go bankrupt.
+ * Test whether a holder may receive more shares of a company: it must not become the parent of one of its own parents,
+ * and no group of companies may come to hold all of its own shares.
+ * @param holder Receiver of the shares.
+ * @param from Holder of the shares so far.
+ * @param target Company whose shares are received.
+ * @param shares Number of additional shares.
+ * @return True if the shares can move.
+ */
+bool CanReceiveShares(CompanyID holder, CompanyID from, CompanyID target, uint32_t shares)
+{
+	/* The market and the company itself are outside the holdings of companies. */
+	if (holder == target || holder >= MAX_COMPANIES) return true;
+
+	Company *c = Company::GetIfValid(target);
+	if (c == nullptr) return false;
+	if ((static_cast<uint64_t>(c->shares.Get(holder)) + shares) * 2 > c->shares.Total() && !CanBecomeShareParent(holder, target)) return false;
+
+	const ShareRegister saved = c->shares;
+	/* Without enough shares nothing moves; the caller reports that on its own. */
+	const bool open = !c->shares.Move(from, holder, shares) || IsShareStructureOpen();
+	c->shares = saved;
+	return open;
+}
+
+/**
+ * Test whether a company may receive all shares of another one which it and the issuer do not hold, see
+ * #CanReceiveShares.
+ * @param holder Receiver of the shares.
+ * @param target Company whose shares are received.
+ * @return True if the shares can move.
+ */
+bool CanSqueezeOutShares(CompanyID holder, CompanyID target)
+{
+	Company *c = Company::GetIfValid(target);
+	if (c == nullptr) return false;
+	if (holder != target && !CanBecomeShareParent(holder, target)) return false;
+
+	const ShareRegister saved = c->shares;
+	const std::vector<ShareHolding> holdings = c->shares.Holdings();
+	for (const ShareHolding &h : holdings) {
+		if (h.holder != holder && h.holder != target) c->shares.Move(h.holder, holder, h.shares);
+	}
+	const bool open = IsShareStructureOpen();
+	c->shares = saved;
+	return open;
+}
+
+/**
+ * Get the money a company may use to pay for shares or send away. Borrowed money does not count, as with giving money.
+ * Otherwise a company could move its loan to another company with a share deal and then let itself go bankrupt.
+ * Neither do the dividends it owes by now, see #GetShareUnpaidDividends.
  * @param company The paying company.
- * @return The money, zero when everything is borrowed or the company does not exist.
+ * @return The money, zero when there is none or the company does not exist.
  */
 Money GetShareFunds(CompanyID company)
 {
 	const Company *c = Company::GetIfValid(company);
 	if (c == nullptr) return 0;
-	return std::max<Money>(c->money - c->current_loan, 0);
+	return std::max<Money>(c->money - c->current_loan - GetShareUnpaidDividends(c), 0);
 }
 
 /**
@@ -323,9 +434,42 @@ Money GetShareFunds(CompanyID company)
 bool HasOtherCompanyShareholders(const Company *target, CompanyID except)
 {
 	for (const ShareHolding &h : target->shares.Holdings()) {
-		if (h.holder != except && h.holder != SHARE_HOLDER_MARKET) return true;
+		if (h.holder != except && h.holder != target->index && h.holder != SHARE_HOLDER_MARKET) return true;
 	}
 	return false;
+}
+
+/** Number of companies removed so far, on this computer only. */
+static uint32_t _share_removal_count = 0;
+
+/**
+ * Get a number which changes whenever a company is removed. A window which asks for a confirmation compares it, as the
+ * number of a removed company may be in use by a new one by then.
+ * @return The number.
+ */
+uint32_t GetShareRemovalCount()
+{
+	return _share_removal_count;
+}
+
+/** Test whether an identifier is used by an offer, a tender offer or a money request. */
+static bool IsShareIDUsed(ShareOfferID id)
+{
+	return std::ranges::find(_share_state.offers, id, &ShareOffer::id) != _share_state.offers.end() ||
+			std::ranges::find(_share_state.tenders, id, &ShareTender::id) != _share_state.tenders.end() ||
+			std::ranges::find(_share_state.money_requests, id, &ShareMoneyRequest::id) != _share_state.money_requests.end();
+}
+
+/**
+ * Get the identifier for the next offer, tender offer or money request. The one after it is then
+ * \c _share_state.next_id, once the caller has set that.
+ * @return An identifier which is not zero and not in use.
+ */
+ShareOfferID GetNextShareID()
+{
+	ShareOfferID id = _share_state.next_id;
+	while (id == 0 || IsShareIDUsed(id)) id++;
+	return id;
 }
 
 /**
@@ -393,6 +537,7 @@ void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner)
 {
 	Company *old_company = Company::GetIfValid(old_owner);
 	if (old_company == nullptr) return;
+	_share_removal_count++;
 
 	std::erase_if(_share_state.offers, [&](const ShareOffer &offer) {
 		return offer.seller == old_owner || offer.buyer == old_owner || offer.target == old_owner;
@@ -413,7 +558,7 @@ void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner)
 		if (c->index == old_owner) continue;
 		const uint32_t shares = c->shares.Get(old_owner);
 		if (shares == 0) continue;
-		const CompanyID to = has_buyer && CanReceiveShares(new_owner, c->index, shares) ? new_owner : SHARE_HOLDER_MARKET;
+		const CompanyID to = has_buyer && CanReceiveShares(new_owner, old_owner, c->index, shares) ? new_owner : SHARE_HOLDER_MARKET;
 		TransferShares(c, old_owner, to, shares);
 	}
 	InvalidateShareWindows();
@@ -434,7 +579,7 @@ void ConvertLegacyShares()
 
 	for (Company *c : Company::Iterate()) {
 		for (CompanyID &owner : c->share_owners) {
-			if (owner != c->index && Company::IsValidID(owner) && CanReceiveShares(owner, c->index, SHARES_PER_LEGACY_SLOT)) {
+			if (owner != c->index && Company::IsValidID(owner) && CanReceiveShares(owner, c->index, c->index, SHARES_PER_LEGACY_SLOT)) {
 				c->shares.Move(c->index, owner, SHARES_PER_LEGACY_SLOT);
 			}
 			owner = INVALID_OWNER;
@@ -496,6 +641,27 @@ void AfterLoadShares()
 		}
 	}
 
+	/* Companies which hold all of each other's shares get their own shares back, until there are none. */
+	for (;;) {
+		const std::array<bool, MAX_COMPANIES> open = GetShareOpenCompanies();
+		auto it = std::ranges::find(open, false);
+		if (it == open.end()) break;
+		Company *c = Company::Get(static_cast<CompanyID>(it - open.begin()));
+		Debug(sl, 0, "All shares of company {} are held in a circle, returning them to it", c->index + 1);
+		c->shares.Reset(c->index);
+	}
+
+	/* Offers and requests are answered by their identifier, so each needs one of its own. */
+	std::vector<ShareOfferID> seen{0};
+	auto repeated = [&seen](const auto &entry) {
+		if (std::ranges::find(seen, entry.id) != seen.end()) return true;
+		seen.push_back(entry.id);
+		return false;
+	};
+	std::erase_if(_share_state.offers, repeated);
+	std::erase_if(_share_state.tenders, repeated);
+	std::erase_if(_share_state.money_requests, repeated);
+
 	if (_share_state.market_cash < 0) _share_state.market_cash = 0;
 	_share_state.wave = Clamp(_share_state.wave, -1000, 10000);
 	std::erase_if(_share_state.offers, [](const ShareOffer &offer) {
@@ -511,7 +677,13 @@ void AfterLoadShares()
 		return !Company::IsValidID(request.sender) || !Company::IsValidID(request.dest) || request.sender == request.dest || request.amount <= 0;
 	});
 	for (ShareMoneyRequest &request : _share_state.money_requests) {
-		std::erase_if(request.approved, [](CompanyID holder) { return !Company::IsValidID(holder); });
+		/* Only other companies which hold shares of the sender agree, each one once. */
+		std::vector<CompanyID> approved;
+		for (CompanyID holder : request.approved) {
+			if (!Company::IsValidID(holder) || holder == request.sender || Company::Get(request.sender)->shares.Get(holder) == 0) continue;
+			if (std::ranges::find(approved, holder) == approved.end()) approved.push_back(holder);
+		}
+		request.approved = std::move(approved);
 	}
 }
 

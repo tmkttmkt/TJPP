@@ -30,6 +30,7 @@
 #include "share_base.h"
 #include "share_func.h"
 #include "share_gui.h"
+#include "share_solve.h"
 #include "town.h"
 #include "vehicle_base.h"
 #include "aircraft.h"
@@ -42,17 +43,26 @@
 static constexpr int64_t SHARE_PRICE_SPREAD = 30;
 /** Money the market receives each month per inhabitant of all towns, before inflation. */
 static constexpr uint64_t SHARE_MARKET_INFLOW_PER_PERSON = 2;
-/** Tenths of a year of expected profit a company is worth without paying any dividend. */
-static constexpr int64_t SHARE_PROFIT_TENTHS = 25;
 /**
- * Years of expected profit which a paid dividend rate of 100% adds to the value. A paid rate moves by 2% of the
- * difference to its target each month, so while it goes down to 0 a company still pays 1 / 0.02 = 50 months of the old
- * rate, 4.17 years of profit (4.0 years with payments at the rate of the end of each quarter). Raising the rate,
- * selling shares and lowering it again therefore costs more in dividends than the higher price brought. This only holds
- * while these years do not get the premium of the price curve, so this part of a price is the same for every share.
- * For the same reason it counts no profit which only growth promises, see #GetShareDividendProfit.
+ * Years of expected profit a company is worth besides what it has got. The dividend rate is not part of a price: a
+ * company pays dividends with money of which the holders of its shares own a part themselves, so who paid for a higher
+ * rate could be sold shares, have the rate lowered and sell them back cheaper by what had been paid out.
  */
-static constexpr int64_t SHARE_DIVIDEND_YEARS = 4;
+static constexpr int64_t SHARE_PROFIT_YEARS = 4;
+
+/*
+ * How the market takes to the dividend rate. Each pair is the value at a rate of 0% and at 100%, in thousandths of the
+ * value at SHARE_LISTING_DIVIDEND, with straight lines between.
+ */
+static constexpr int64_t SHARE_RATE_PRICE_AT_NONE = 980;        ///< Factor on the earnings part of a price.
+static constexpr int64_t SHARE_RATE_PRICE_AT_ALL = 1020;
+static constexpr int64_t SHARE_RATE_SPECULATION_AT_NONE = 1200; ///< Factor on the swings of the speculation in a company.
+static constexpr int64_t SHARE_RATE_SPECULATION_AT_ALL = 800;
+/**
+ * Most a price changes with the dividend rate through both together, in thousandths. It stays within the difference
+ * between buying and selling, so that raising the rate, selling, lowering it and buying back never gains.
+ */
+static constexpr int64_t SHARE_RATE_PRICE_LIMIT = 30;
 
 /** Largest monthly change of the mood of the whole market, in thousandths of its level. */
 static constexpr int32_t SHARE_WAVE_STEP = 15;
@@ -112,8 +122,10 @@ int64_t MulDivShares(int64_t value, int64_t factor, int64_t divisor, bool round_
 			quotient |= 1;
 		}
 	}
+	/* Checked before rounding up, which would otherwise turn the largest number into zero. */
+	if (quotient >= uint64_t{INT64_MAX}) return INT64_MAX;
 	if (round_up && remainder != 0) quotient++;
-	return static_cast<int64_t>(std::min<uint64_t>(quotient, INT64_MAX));
+	return static_cast<int64_t>(quotient);
 }
 
 /** Limit a valuation to its allowed range. */
@@ -128,30 +140,21 @@ static int64_t ClampAmount(Money amount)
 	return Clamp<int64_t>(static_cast<int64_t>(amount), -SHARE_MAX_VALUATION, SHARE_MAX_VALUATION);
 }
 
-/**
- * Profit years which the paid dividend rate adds to a valuation.
- * @param profit Expected profit of a year.
- * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
- * @return The value.
- */
-static int64_t ShareDividendValue(Money profit, uint32_t paid)
+/** The part of a valuation which follows from the profit of a year, without the mood of the market. */
+static int64_t ShareEarningsValue(Money profit)
 {
-	const int64_t years = std::max<int64_t>(ClampAmount(profit), 0) * SHARE_DIVIDEND_YEARS;
-	return MulDivShares(years, std::min<uint32_t>(paid, 100 * SHARE_DIVIDEND_UNITS), 100 * SHARE_DIVIDEND_UNITS, false);
+	return std::max<int64_t>(ClampAmount(profit), 0) * SHARE_PROFIT_YEARS;
 }
 
 /**
  * Valuation following from the figures of a company, without the mood of the market.
  * @param profit Expected profit of a year.
- * @param dividend_profit Profit which the dividend rate counts with.
- * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
  * @param balance Money, vehicles and shares less debts, counted as they are.
  * @return The valuation, between #SHARE_MIN_VALUATION and #SHARE_MAX_VALUATION.
  */
-Money CalculateShareValuation(Money profit, Money dividend_profit, uint32_t paid, Money balance)
+Money CalculateShareValuation(Money profit, Money balance)
 {
-	return ClampValuation(std::max<int64_t>(ClampAmount(profit), 0) * SHARE_PROFIT_TENTHS / 10 + ShareDividendValue(dividend_profit, paid) +
-			std::max<int64_t>(ClampAmount(balance), 0));
+	return ClampValuation(ShareEarningsValue(profit) + std::max<int64_t>(ClampAmount(balance), 0));
 }
 
 /**
@@ -159,9 +162,9 @@ Money CalculateShareValuation(Money profit, Money dividend_profit, uint32_t paid
  * growth of its income against the twelve months before. The current month counts with what has happened so far, and
  * the month a year ago with the part which is not yet replaced, so the figure has no step at the end of a month.
  * @param c The company.
- * @return The expected profit and the profit of the last twelve months as it was, both not negative.
+ * @return The expected profit, not negative.
  */
-static std::pair<Money, Money> GetShareProfits(const Company *c)
+Money GetShareExpectedProfit(const Company *c)
 {
 	const std::vector<ShareMonth> &history = c->share_history;
 	const int64_t elapsed = Clamp((EconTime::CurDay() - 1) * 1000 / 30, 0, 1000);
@@ -181,28 +184,9 @@ static std::pair<Money, Money> GetShareProfits(const Company *c)
 
 	const int64_t expected = std::max<int64_t>(ClampAmount(profit), 0);
 	/* Growth is only known after two years, and limited to doubling. */
-	if (history.size() < SHARE_HISTORY_MONTHS || previous_income <= 0) return {expected, expected};
+	if (history.size() < SHARE_HISTORY_MONTHS || previous_income <= 0) return expected;
 	const int64_t growth = Clamp<int64_t>(MulDivShares(std::max<int64_t>(ClampAmount(income), 0), 1000, previous_income, false), 0, 2000);
-	return {MulDivShares(expected, growth, 1000, false), expected};
-}
-
-/** Profit a company can be expected to make in a year, see #GetShareProfits. */
-Money GetShareExpectedProfit(const Company *c)
-{
-	return GetShareProfits(c).first;
-}
-
-/**
- * Profit which the dividend rate counts with: the expected one, but not more than the last twelve months brought.
- * Dividends are paid out of profit which is really made, so growth which does not last would otherwise add more to the
- * price than the higher rate ever costs.
- * @param c The company.
- * @return The profit, not negative.
- */
-Money GetShareDividendProfit(const Company *c)
-{
-	const auto [expected, made] = GetShareProfits(c);
-	return std::min(expected, made);
+	return MulDivShares(expected, growth, 1000, false);
 }
 
 /** Money for the dividends of the running quarter, as far as it has passed, if all shares got them. */
@@ -213,10 +197,51 @@ static int64_t GetShareDividendPool(const Company *c, uint32_t paid)
 	return MulDivShares(profit, paid, 100 * SHARE_DIVIDEND_UNITS, false);
 }
 
-/** Part of a dividend pool which other holders than the company itself get, when they hold \a others of \a issued shares. */
-static int64_t GetShareDividendOwed(int64_t pool, uint32_t others, uint32_t issued)
+/** Part of a dividend pool which the company pays to the other holders, rounded down for each one as when it is paid. */
+static int64_t GetShareDividendOwed(const Company *c, int64_t pool)
 {
-	return MulDivShares(pool, others, issued, false);
+	const uint32_t issued = c->shares.Issued();
+	int64_t owed = 0;
+	for (const ShareHolding &h : c->shares.Holdings()) {
+		if (h.holder != c->index) owed += MulDivShares(pool, h.shares, issued, false);
+	}
+	return owed;
+}
+
+/** What the vehicles of each company sell for, by the number of the company. */
+using ShareVehicleValues = std::array<Money, MAX_COMPANIES>;
+
+/** Add up the vehicles of all companies at once, as a valuation needs those of every company it holds shares of. */
+static ShareVehicleValues GetShareVehicleValues()
+{
+	ShareVehicleValues values{};
+	for (const Vehicle *v : Vehicle::Iterate()) {
+		if (v->owner.base() >= MAX_COMPANIES || HasBit(v->subtype, GVSF_VIRTUAL)) continue;
+		if (v->type == VehicleType::Train || v->type == VehicleType::Road || v->type == VehicleType::Ship ||
+				(v->type == VehicleType::Aircraft && Aircraft::From(v)->IsNormalAircraft())) {
+			values[v->owner.base()] += v->value;
+		}
+	}
+	return values;
+}
+
+/**
+ * Dividends a company has to pay at the end of the running quarter for the profit made so far. This money is spent
+ * already: a company sending it away or buying shares with it could go bankrupt and leave the dividend as new money.
+ * @param c The company.
+ * @return The money, not negative.
+ */
+Money GetShareUnpaidDividends(const Company *c)
+{
+	if (!_settings_game.economy.allow_shares) return 0;
+	return GetShareDividendOwed(c, GetShareDividendPool(c, c->dividend_paid));
+}
+
+/** #GetShareBalance with the vehicles added up before. */
+static Money GetShareBalance(const Company *c, uint32_t paid, const ShareVehicleValues &vehicles)
+{
+	const Money owed = GetShareDividendOwed(c, GetShareDividendPool(c, paid));
+	return c->money - c->current_loan - owed + vehicles[c->index.base()];
 }
 
 /**
@@ -225,30 +250,17 @@ static int64_t GetShareDividendOwed(int64_t pool, uint32_t others, uint32_t issu
  * sold, so building them does not raise the price of a share.
  * @param c The company.
  * @param paid Paid dividend rate which the owed dividends follow from.
- * @return The value, not negative.
+ * @return The value, negative when the debts are larger. Shares the company holds may make up for that.
  */
 Money GetShareBalance(const Company *c, uint32_t paid)
 {
-	Money vehicles = 0;
-	for (const Vehicle *v : Vehicle::Iterate()) {
-		if (v->owner != c->index || HasBit(v->subtype, GVSF_VIRTUAL)) continue;
-		if (v->type == VehicleType::Train || v->type == VehicleType::Road || v->type == VehicleType::Ship ||
-				(v->type == VehicleType::Aircraft && Aircraft::From(v)->IsNormalAircraft())) {
-			vehicles += v->value;
-		}
-	}
-
-	const uint32_t issued = c->shares.Issued();
-	const Money owed = GetShareDividendOwed(GetShareDividendPool(c, paid), issued - c->shares.Get(c->index), issued);
-	return std::max<Money>(c->money - c->current_loan - owed + vehicles, 0);
+	return GetShareBalance(c, paid, GetShareVehicleValues());
 }
 
 /** Earnings part of the valuation following from the current figures, without the mood of the market. */
 Money GetShareBaseValuation(const Company *c)
 {
-	const auto [expected, made] = GetShareProfits(c);
-	return MulDivShares(static_cast<int64_t>(std::max<Money>(expected, 0)), SHARE_PROFIT_TENTHS, 10, false) +
-			ShareDividendValue(std::min(expected, made), c->dividend_paid);
+	return ShareEarningsValue(GetShareExpectedProfit(c));
 }
 
 /**
@@ -268,23 +280,87 @@ uint32_t GetShareMoodFactor(int32_t wave, int32_t mood, int32_t bubble, bool rec
 	return static_cast<uint32_t>(factor);
 }
 
-/** Change an amount by the mood of the market about a company. */
-static int64_t ScaleByShareMood(int64_t value, const Company *c)
+/**
+ * A factor which follows the paid dividend rate, see #SHARE_RATE_PRICE_AT_NONE.
+ * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
+ * @param at_none Factor at a rate of 0%, in thousandths.
+ * @param at_all Factor at a rate of 100%, in thousandths.
+ * @return The factor in millionths.
+ */
+static int64_t ShareRateFactor(uint32_t paid, int64_t at_none, int64_t at_all)
+{
+	static constexpr int64_t NEUTRAL = int64_t{SHARE_LISTING_DIVIDEND} * SHARE_DIVIDEND_UNITS;
+	static constexpr int64_t ALL = int64_t{100} * SHARE_DIVIDEND_UNITS;
+	const int64_t rate = std::min<int64_t>(paid, ALL);
+	if (rate <= NEUTRAL) return at_none * 1000 + (1000 - at_none) * 1000 * rate / NEUTRAL;
+	return 1000000 + (at_all - 1000) * 1000 * (rate - NEUTRAL) / (ALL - NEUTRAL);
+}
+
+/**
+ * How much the mood of the market and the dividend rate change the earnings part of a price. A higher rate raises the
+ * price a little and calms the speculation, both together by no more than #SHARE_RATE_PRICE_LIMIT.
+ * @param wave Mood of the whole market.
+ * @param mood Speculation in the company.
+ * @param bubble Bubble of the company.
+ * @param recession Whether the economy is in a recession.
+ * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
+ * @return Factor in millionths.
+ */
+int64_t GetShareRatedMoodFactor(int32_t wave, int32_t mood, int32_t bubble, bool recession, uint32_t paid)
+{
+	const int64_t without = int64_t{GetShareMoodFactor(wave, mood, bubble, recession)} * 1000;
+	const int64_t swing = ShareRateFactor(paid, SHARE_RATE_SPECULATION_AT_NONE, SHARE_RATE_SPECULATION_AT_ALL);
+	const uint32_t calmed = GetShareMoodFactor(wave, static_cast<int32_t>(mood * swing / 1000000), static_cast<int32_t>(bubble * swing / 1000000), recession);
+	const int64_t factor = int64_t{calmed} * ShareRateFactor(paid, SHARE_RATE_PRICE_AT_NONE, SHARE_RATE_PRICE_AT_ALL) / 1000;
+	return Clamp<int64_t>(factor, without * (1000 - SHARE_RATE_PRICE_LIMIT) / 1000, without * (1000 + SHARE_RATE_PRICE_LIMIT) / 1000);
+}
+
+/**
+ * Change an amount by the mood of the market about a company.
+ * @param value The amount.
+ * @param c The company.
+ * @param paid Paid dividend rate of the company.
+ * @param rated Whether the market also takes to the rate, or only the mood counts.
+ * @return The changed amount.
+ */
+static int64_t ScaleByShareMood(int64_t value, const Company *c, uint32_t paid, bool rated)
 {
 	const bool speculation = _settings_game.economy.share_speculation;
-	const uint32_t factor = GetShareMoodFactor(_share_state.wave, speculation ? c->share_mood : 0, speculation ? c->share_bubble : 0, EconomyIsInRecession());
-	return MulDivShares(value, factor, 1000, false);
+	const int32_t mood = speculation ? c->share_mood : 0;
+	const int32_t bubble = speculation ? c->share_bubble : 0;
+	const int64_t factor = rated ? GetShareRatedMoodFactor(_share_state.wave, mood, bubble, EconomyIsInRecession(), paid) :
+			int64_t{GetShareMoodFactor(_share_state.wave, mood, bubble, EconomyIsInRecession())} * 1000;
+	return MulDivShares(value, factor, 1000000, false);
 }
 
 /** The parts of the value of a company. Only the first one follows the price curve. */
 struct ShareValueParts {
 	const Company *c = nullptr; ///< The company.
 	int64_t earnings = 0;       ///< Years of expected profit, with the mood of the market.
-	int64_t dividend = 0;       ///< What the dividend rate adds, with the mood of the market.
-	int64_t balance = 0;        ///< Money and vehicles less debts.
+	int64_t balance = 0;        ///< Money and vehicles less debts, negative when the debts are larger.
 	int64_t holdings = 0;       ///< Shares of other companies.
+	int64_t pool = 0;           ///< Dividends earned so far in the running quarter, if all shares got them.
+	ShareNum loop{1};           ///< How many times its own value counts through companies holding each other; 1 without that.
 
-	int64_t Flat() const { return std::min<int64_t>(this->dividend + this->balance + this->holdings, SHARE_MAX_VALUATION); }
+	/** Everything but the earnings. Debts are set off against the shares held before the value stops at zero. */
+	int64_t Flat() const { return std::min<int64_t>(std::max<int64_t>(this->balance + this->holdings, 0), SHARE_MAX_VALUATION); }
+
+	/** Earnings with the average of the price curve over all shares which companies hold. */
+	int64_t HeldEarnings() const
+	{
+		const uint32_t issued = this->c->shares.Issued();
+		return MulDivShares(this->earnings, int64_t{4} * issued - this->c->shares.Get(SHARE_HOLDER_MARKET), int64_t{4} * issued, false);
+	}
+
+	/** What all shares together are worth to the companies holding them. */
+	int64_t Whole() const { return std::min<int64_t>(this->HeldEarnings() + this->Flat() + this->pool, SHARE_MAX_VALUATION); }
+
+	/** The part of #Whole which only is the company's own value come back to it through the companies it holds. */
+	int64_t Returned() const
+	{
+		const int64_t whole = this->Whole();
+		return whole - static_cast<int64_t>((ShareNum(whole) / this->loop).Round(whole));
+	}
 };
 
 /**
@@ -294,57 +370,219 @@ struct ShareValueParts {
  */
 static int64_t ShareHoldingValue(const ShareValueParts &target, uint32_t shares)
 {
-	const uint32_t issued = target.c->shares.Issued();
-	const uint32_t market_shares = target.c->shares.Get(SHARE_HOLDER_MARKET);
-	const int64_t earnings = MulDivShares(target.earnings, int64_t{4} * issued - market_shares, int64_t{4} * issued, false);
-	const int64_t whole = std::min<int64_t>(earnings + target.Flat() + GetShareDividendPool(target.c, target.c->dividend_paid), SHARE_MAX_VALUATION);
-	return MulDivShares(whole, shares, issued, false);
+	return MulDivShares(target.Whole(), shares, target.c->shares.Issued(), false);
+}
+
+/**
+ * Get the equations of a group of companies which hold shares of each other. The last few are kept, as working them out
+ * takes long when many companies take part, and one trade looks at the same holdings more than once.
+ * @param held Row by row: how many shares of company j company i holds.
+ * @param issued Issued shares of each company.
+ * @return The equations, valid until four other groups have been asked for.
+ */
+static const ShareSystem &GetShareSystem(const std::vector<uint32_t> &held, const std::vector<uint32_t> &issued)
+{
+	struct Entry {
+		std::vector<uint32_t> held;
+		std::vector<uint32_t> issued;
+		std::optional<ShareSystem> system;
+	};
+	static std::array<Entry, 4> cache;
+	static size_t next = 0;
+
+	for (const Entry &e : cache) {
+		if (e.system.has_value() && e.held == held && e.issued == issued) return *e.system;
+	}
+	Entry &e = cache[next];
+	next = (next + 1) % cache.size();
+	e.system.emplace(held, issued);
+	e.held = held;
+	e.issued = issued;
+	return *e.system;
+}
+
+/**
+ * Work out the values of a group of companies which hold shares of each other, all at once.
+ * @param[in,out] parts All companies looked at; the holdings of those of the group are set.
+ * @param group Members of the group.
+ * @param outside What the members hold of companies outside the group.
+ * @param[out] whole Values of all companies, those of the group are set.
+ */
+static void SolveShareCircle(std::vector<ShareValueParts> &parts, const std::vector<uint32_t> &group, const std::vector<int64_t> &outside, std::vector<int64_t> &whole)
+{
+	const size_t n = group.size();
+	std::vector<uint32_t> held(n * n, 0), issued(n);
+	std::vector<uint64_t> fixed(n); // What each one is worth without its money and the shares it holds.
+	std::vector<int64_t> own(n);    // Money and shares of companies outside the group.
+	for (size_t a = 0; a < n; a++) {
+		const ShareValueParts &p = parts[group[a]];
+		issued[a] = p.c->shares.Issued();
+		for (size_t b = 0; b < n; b++) {
+			if (a != b) held[a * n + b] = parts[group[b]].c->shares.Get(p.c->index);
+		}
+		fixed[a] = p.HeldEarnings() + p.pool;
+		own[a] = p.balance + outside[a];
+	}
+	auto part_of = [&](size_t a, size_t b, const ShareNum &value) {
+		return held[a * n + b] == 0 ? ShareNum() : ShareNum(held[a * n + b]) / ShareNum(issued[b]) * value;
+	};
+
+	/* A company whose debts are larger than all it holds counts no less than zero. Start as if none had any, and add
+	 * those which turn out to be above zero; that only raises the values, so this ends. */
+	std::vector<ShareNum> x(fixed.begin(), fixed.end());
+	std::vector<bool> above(n, false);
+	for (size_t round = 0; round <= n; round++) {
+		std::vector<bool> next(n);
+		for (size_t a = 0; a < n; a++) {
+			ShareNum sum;
+			for (size_t b = 0; b < n; b++) sum = sum + part_of(a, b, x[b]);
+			next[a] = own[a] >= 0 ? (own[a] > 0 || !sum.IsZero()) : ShareNum(-own[a]) < sum;
+		}
+		if (next == above) break;
+		above = std::move(next);
+
+		std::vector<size_t> members;
+		for (size_t a = 0; a < n; a++) {
+			if (above[a]) members.push_back(a);
+		}
+		const size_t m = members.size();
+		std::vector<uint32_t> sub_held(m * m), sub_issued(m);
+		std::vector<ShareNum> plus(m), minus(m);
+		for (size_t i = 0; i < m; i++) {
+			const size_t a = members[i];
+			sub_issued[i] = issued[a];
+			for (size_t j = 0; j < m; j++) sub_held[i * m + j] = held[a * n + members[j]];
+			plus[i] = ShareNum(fixed[a]) + ShareNum(std::max<int64_t>(own[a], 0));
+			minus[i] = ShareNum(std::max<int64_t>(-own[a], 0));
+			for (size_t b = 0; b < n; b++) {
+				if (!above[b]) plus[i] = plus[i] + part_of(a, b, ShareNum(fixed[b]));
+			}
+		}
+		const ShareSystem &system = GetShareSystem(sub_held, sub_issued);
+		plus = system.Solve(std::move(plus));
+		minus = system.Solve(std::move(minus));
+		x.assign(fixed.begin(), fixed.end());
+		for (size_t i = 0; i < m; i++) x[members[i]] = plus[i].SubtractOrZero(minus[i]);
+	}
+
+	std::vector<int64_t> value(n);
+	for (size_t a = 0; a < n; a++) value[a] = static_cast<int64_t>(x[a].Round(SHARE_MAX_VALUATION));
+	for (size_t a = 0; a < n; a++) {
+		ShareValueParts &p = parts[group[a]];
+		if (above[a]) {
+			/* Taken from the solution, so that no rounding of the single holdings gets lost. */
+			p.holdings = std::max<int64_t>(value[a] - static_cast<int64_t>(fixed[a]), 0) - p.balance;
+		} else {
+			int64_t sum = outside[a];
+			for (size_t b = 0; b < n; b++) sum = std::min<int64_t>(sum + MulDivShares(value[b], held[a * n + b], issued[b], false), SHARE_MAX_VALUATION);
+			p.holdings = sum;
+		}
+		whole[group[a]] = p.Whole();
+	}
 }
 
 /**
  * Get the parts of the value of a company, with the shares it holds. Companies may hold shares of each other, so the
- * values of all companies below it are worked out together, until they do not change any more.
+ * values of those which hold each other are solved together, after those of the companies below them.
  * @param c The company.
  * @param paid Paid dividend rate of this company to count with.
+ * @param rated Whether the market takes to the dividend rates, see #GetShareRatedMoodFactor.
  * @return The parts.
  */
-static ShareValueParts GetShareValueParts(const Company *c, uint32_t paid)
+static ShareValueParts GetShareValueParts(const Company *c, uint32_t paid, bool rated = true)
 {
+	const ShareVehicleValues vehicles = GetShareVehicleValues();
 	std::vector<ShareValueParts> parts;
-	auto add = [&parts](const Company *company, uint32_t rate) {
+	std::array<uint32_t, MAX_COMPANIES> slot;
+	slot.fill(UINT32_MAX);
+	auto add = [&](const Company *company, uint32_t rate) {
 		ShareValueParts p;
 		p.c = company;
-		p.earnings = ScaleByShareMood(MulDivShares(std::max<int64_t>(ClampAmount(GetShareExpectedProfit(company)), 0), SHARE_PROFIT_TENTHS, 10, false), company);
-		p.dividend = ScaleByShareMood(ShareDividendValue(GetShareDividendProfit(company), rate), company);
-		p.balance = ClampAmount(GetShareBalance(company, rate));
+		p.earnings = ScaleByShareMood(ShareEarningsValue(GetShareExpectedProfit(company)), company, rate, rated);
+		p.balance = ClampAmount(GetShareBalance(company, rate, vehicles));
+		p.pool = GetShareDividendPool(company, rate);
+		slot[company->index.base()] = static_cast<uint32_t>(parts.size());
 		parts.push_back(p);
 	};
 
 	add(c, paid);
+	std::vector<std::vector<uint32_t>> holds; // Indices of the companies each one holds shares of.
 	for (size_t i = 0; i < parts.size(); i++) {
 		const CompanyID holder = parts[i].c->index;
+		holds.emplace_back();
 		for (const Company *co : Company::Iterate()) {
 			if (co->index == holder || co->shares.Get(holder) == 0) continue;
-			if (std::ranges::none_of(parts, [co](const ShareValueParts &p) { return p.c == co; })) add(co, co->dividend_paid);
+			if (slot[co->index.base()] == UINT32_MAX) add(co, co->dividend_paid);
+			holds[i].push_back(slot[co->index.base()]);
 		}
 	}
 
-	/* Every round trip through a circle of holdings is at most half, so this settles quickly. */
-	for (uint round = 0; round < 64; round++) {
-		bool changed = false;
-		for (ShareValueParts &holder : parts) {
-			int64_t holdings = 0;
-			for (const ShareValueParts &target : parts) {
-				if (target.c == holder.c) continue;
-				const uint32_t shares = target.c->shares.Get(holder.c->index);
-				if (shares != 0) holdings = std::min<int64_t>(holdings + ShareHoldingValue(target, shares), SHARE_MAX_VALUATION);
+	std::vector<int64_t> whole(parts.size(), 0);
+	std::vector<uint32_t> group_of(parts.size(), UINT32_MAX);
+	const std::vector<std::vector<uint32_t>> groups = FindShareGroups(holds);
+	for (uint32_t g = 0; g < groups.size(); g++) {
+		const std::vector<uint32_t> &group = groups[g];
+		for (uint32_t i : group) group_of[i] = g;
+
+		std::vector<int64_t> outside(group.size(), 0);
+		for (size_t a = 0; a < group.size(); a++) {
+			const CompanyID holder = parts[group[a]].c->index;
+			for (uint32_t t : holds[group[a]]) {
+				if (group_of[t] == g) continue;
+				const Company *target = parts[t].c;
+				outside[a] = std::min<int64_t>(outside[a] + MulDivShares(whole[t], target->shares.Get(holder), target->shares.Issued(), false), SHARE_MAX_VALUATION);
 			}
-			if (holdings != holder.holdings) changed = true;
-			holder.holdings = holdings;
 		}
-		if (!changed) break;
+
+		if (group.size() == 1) {
+			parts[group[0]].holdings = outside[0];
+			whole[group[0]] = parts[group[0]].Whole();
+			continue;
+		}
+		SolveShareCircle(parts, group, outside, whole);
+
+		/* Groups are sorted, so the company asked for comes first in its own. */
+		if (group.front() != 0) continue;
+		const size_t n = group.size();
+		std::vector<uint32_t> held(n * n, 0), issued(n);
+		for (size_t a = 0; a < n; a++) {
+			const CompanyID holder = parts[group[a]].c->index;
+			issued[a] = parts[group[a]].c->shares.Issued();
+			for (size_t b = 0; b < n; b++) {
+				if (a != b) held[a * n + b] = parts[group[b]].c->shares.Get(holder);
+			}
+		}
+		std::vector<ShareNum> one(n);
+		one[0] = ShareNum(1);
+		parts[0].loop = GetShareSystem(held, issued).Solve(std::move(one))[0];
 	}
 	return parts.front();
+}
+
+/**
+ * Everything but the earnings of a company, as far as the stock market pays for it in a sale or for new shares.
+ * The market pays for what is there once the shares have changed hands or are issued, and not for the company's own
+ * value coming back to it: where companies hold each other, a little money would otherwise count many times and be paid
+ * out as if it were there. Without such circles this is the flat part as it is now.
+ *
+ * Its own money counts as it is now, only the shares it holds are worked out again.
+ * @param c The company whose shares are paid for.
+ * @param paid Paid dividend rate to count with.
+ * @param now Its parts before the change.
+ * @param change The change of the register of the company.
+ * @param rated Whether \a now counts with the dividend rates, see #GetShareValueParts.
+ * @return The part, at most the one of now.
+ */
+template <typename Tchange>
+static int64_t GetShareSaleFlat(const Company *c, uint32_t paid, ShareValueParts now, Tchange change, bool rated = true)
+{
+	ShareRegister &reg = Company::Get(c->index)->shares;
+	const ShareRegister saved = reg;
+	change(reg);
+	const ShareValueParts after = GetShareValueParts(c, paid, rated);
+	reg = saved;
+	now.holdings = std::min(now.holdings, after.holdings);
+	return std::max<int64_t>(now.Flat() - after.Returned(), 0);
 }
 
 /** What shares of a company are worth to another company holding them, see #ShareHoldingValue. */
@@ -394,9 +632,9 @@ Money GetShareFlatPart(const Company *c, uint32_t paid)
 Money GetSharePrivatisationValuation(const Company *c)
 {
 	const ShareValueParts parts = GetShareValueParts(c, c->dividend_paid);
-	int64_t earnings = std::max<int64_t>(parts.earnings + parts.dividend, ClampAmount(GetShareBaseValuation(c)));
+	int64_t earnings = std::max<int64_t>(parts.earnings, ClampAmount(GetShareBaseValuation(c)));
 	for (const ShareMonth &month : c->share_history) earnings = std::max(earnings, ClampAmount(month.base));
-	return ClampValuation(earnings + parts.balance + parts.holdings);
+	return ClampValuation(earnings + std::max<int64_t>(parts.balance + parts.holdings, 0));
 }
 
 /**
@@ -425,37 +663,72 @@ uint32_t GetShareMarketClaim(CompanyID company)
 {
 	if (!Company::IsValidID(company)) return 0;
 
-	std::vector<std::pair<const Company *, uint32_t>> claims{{Company::Get(company), 0}};
-	auto find = [&claims](CompanyID id) { return std::ranges::find_if(claims, [id](const auto &p) { return p.first->index == id; }); };
-	for (size_t i = 0; i < claims.size(); i++) {
-		for (const ShareHolding &h : claims[i].first->shares.Holdings()) {
-			if (h.holder == SHARE_HOLDER_MARKET || !Company::IsValidID(h.holder) || find(h.holder) != claims.end()) continue;
-			claims.emplace_back(Company::Get(h.holder), 0);
+	/* The company and every company which holds shares of it, directly or through others. */
+	std::vector<const Company *> companies{Company::Get(company)};
+	std::array<uint32_t, MAX_COMPANIES> slot;
+	slot.fill(UINT32_MAX);
+	slot[company.base()] = 0;
+	std::vector<std::vector<uint32_t>> holders; // Indices of the companies holding shares of each one.
+	for (size_t i = 0; i < companies.size(); i++) {
+		holders.emplace_back();
+		for (const ShareHolding &h : companies[i]->shares.Holdings()) {
+			if (h.holder == companies[i]->index || h.holder == SHARE_HOLDER_MARKET || !Company::IsValidID(h.holder)) continue;
+			if (slot[h.holder.base()] == UINT32_MAX) {
+				slot[h.holder.base()] = static_cast<uint32_t>(companies.size());
+				companies.push_back(Company::Get(h.holder));
+			}
+			holders[i].push_back(slot[h.holder.base()]);
 		}
 	}
 
-	for (uint round = 0; round < 64; round++) {
-		bool changed = false;
-		for (auto &[c, claim] : claims) {
-			const uint32_t issued = c->shares.Issued();
+	/* The part of a company follows from the parts of its holders, which therefore come first. */
+	std::vector<uint32_t> claims(companies.size(), 0);
+	std::vector<uint32_t> group_of(companies.size(), UINT32_MAX);
+	const std::vector<std::vector<uint32_t>> groups = FindShareGroups(holders);
+	for (uint32_t g = 0; g < groups.size(); g++) {
+		const std::vector<uint32_t> &group = groups[g];
+		for (uint32_t i : group) group_of[i] = g;
+
+		if (group.size() == 1) {
+			const Company *c = companies[group[0]];
 			uint64_t sum = 0;
 			for (const ShareHolding &h : c->shares.Holdings()) {
 				if (h.holder == c->index) continue;
 				uint32_t of_holder = 0;
 				if (h.holder == SHARE_HOLDER_MARKET) {
 					of_holder = SHARE_CLAIM_UNITS;
-				} else if (auto it = find(h.holder); it != claims.end()) {
-					of_holder = it->second;
+				} else if (Company::IsValidID(h.holder)) {
+					of_holder = claims[slot[h.holder.base()]];
 				}
-				sum += MulDivShares(of_holder, h.shares, issued, false);
+				sum += MulDivShares(of_holder, h.shares, c->shares.Issued(), false);
 			}
-			const uint32_t result = static_cast<uint32_t>(std::min<uint64_t>(sum, SHARE_CLAIM_UNITS));
-			if (result != claim) changed = true;
-			claim = result;
+			claims[group[0]] = static_cast<uint32_t>(std::min<uint64_t>(sum, SHARE_CLAIM_UNITS));
+			continue;
 		}
-		if (!changed) break;
+
+		const size_t n = group.size();
+		std::vector<uint32_t> held(n * n, 0), issued(n);
+		std::vector<ShareNum> direct(n);
+		for (size_t b = 0; b < n; b++) {
+			const Company *c = companies[group[b]];
+			issued[b] = c->shares.Issued();
+			for (size_t a = 0; a < n; a++) {
+				if (a != b) held[a * n + b] = c->shares.Get(companies[group[a]]->index);
+			}
+			for (const ShareHolding &h : c->shares.Holdings()) {
+				uint32_t of_holder = 0;
+				if (h.holder == SHARE_HOLDER_MARKET) {
+					of_holder = SHARE_CLAIM_UNITS;
+				} else if (h.holder != c->index && Company::IsValidID(h.holder) && group_of[slot[h.holder.base()]] != g) {
+					of_holder = claims[slot[h.holder.base()]];
+				}
+				if (of_holder != 0) direct[b] = direct[b] + ShareNum(of_holder) * ShareNum(h.shares) / ShareNum(issued[b]);
+			}
+		}
+		const std::vector<ShareNum> solved = GetShareSystem(held, issued).SolveTransposed(std::move(direct));
+		for (size_t b = 0; b < n; b++) claims[group[b]] = static_cast<uint32_t>(solved[b].Round(SHARE_CLAIM_UNITS));
 	}
-	return claims.front().second;
+	return claims.front();
 }
 
 /**
@@ -491,10 +764,13 @@ std::optional<Money> GetShareTransferPayment(CompanyID from, CompanyID to, Money
  */
 std::optional<Money> GetShareBuybackPayment(const Company *target, Money amount, CompanyID seller, uint32_t shares)
 {
+	/* The part of the market in the company once the shares are its own, which it has to make up for. */
+	ShareRegister &reg = Company::Get(target->index)->shares;
+	const ShareRegister saved = reg;
+	reg.Move(seller, target->index, shares);
 	const uint32_t claim = GetShareMarketClaim(target->index);
-	const uint32_t of_seller = seller == SHARE_HOLDER_MARKET ? SHARE_CLAIM_UNITS : GetShareMarketClaim(seller);
-	const uint32_t leaving = static_cast<uint32_t>(MulDivShares(of_seller, shares, target->shares.Issued(), false));
-	return GetShareMarketPayment(amount, claim - std::min(claim, leaving), 0);
+	reg = saved;
+	return GetShareMarketPayment(amount, claim, 0);
 }
 
 /**
@@ -523,21 +799,29 @@ static std::pair<uint32_t, uint32_t> GetShareMarketClaimsAfter(const Company *ta
 std::optional<ShareTradePayments> GetShareTradePayments(const Company *target, CompanyID buyer, CompanyID seller, uint32_t shares, Money price)
 {
 	ShareTradePayments payments;
-	Money value = GetShareHoldingValue(target, shares);
-	/* The price of own shares becomes money of the company whose shares the buyer then holds. */
-	if (target->index == seller) value += Money{MulDivShares(static_cast<int64_t>(price), shares, target->shares.Issued(), false)};
+	const Money value = GetShareHoldingValue(target, shares);
+	/* The parts of the market once the shares have moved; together with the price they make the market whole. */
+	const auto [buyer_claim, seller_claim] = GetShareMarketClaimsAfter(target, buyer, seller, shares);
 
-	auto [buyer_claim, seller_claim] = GetShareMarketClaimsAfter(target, buyer, seller, shares);
-	/* How the claim of the issuer rises with shares it sells is already part of \a value. */
-	if (target->index == seller) seller_claim = GetShareMarketClaim(seller);
-	std::optional<Money> of_buyer = target->index == buyer ?
+	if (target->index == seller) {
+		/* Own shares are worth something once another company holds them. Its price reaches the issuer, whose other
+		 * holders include the market, so only what the price is above that and above what the issuer's part of the
+		 * market gets back has to be paid. */
+		int64_t need = 0;
+		if (price > value) need = MulDivShares(static_cast<int64_t>(price - value), buyer_claim, SHARE_CLAIM_UNITS, true);
+		need -= MulDivShares(static_cast<int64_t>(price), seller_claim, SHARE_CLAIM_UNITS, false);
+		if (need > 0) {
+			if (buyer_claim >= SHARE_CLAIM_UNITS) return std::nullopt;
+			payments.buyer = MulDivShares(need, SHARE_CLAIM_UNITS, SHARE_CLAIM_UNITS - buyer_claim, true);
+		}
+		return payments;
+	}
+
+	const std::optional<Money> of_buyer = target->index == buyer ?
 			GetShareBuybackPayment(target, price, seller, shares) :
 			GetShareMarketPayment(price - value, buyer_claim, seller_claim);
-	/* Selling own shares costs the company nothing which the market would have a part of. */
-	std::optional<Money> of_seller = target->index == seller ?
-			std::optional<Money>{Money{0}} :
-			/* Shares given back to their issuer become its own ones, of which the market has no part. */
-			GetShareMarketPayment(value - price, seller_claim, target->index == buyer ? 0 : buyer_claim);
+	/* Shares given back to their issuer become its own ones, of which the market has no part. */
+	const std::optional<Money> of_seller = GetShareMarketPayment(value - price, seller_claim, target->index == buyer ? 0 : buyer_claim);
 	if (!of_buyer.has_value() || !of_seller.has_value()) return std::nullopt;
 	payments.buyer = *of_buyer;
 	payments.seller = *of_seller;
@@ -546,19 +830,31 @@ std::optional<ShareTradePayments> GetShareTradePayments(const Company *target, C
 
 /**
  * Money a company gets for new shares: what each share is worth now, so that neither the old holders nor the market
- * lose anything.
+ * lose anything. Where companies hold each other, the new shares thin the circle out, and the price counts with that.
+ * New shares have no difference between buying and selling, so the dividend rate cannot raise this price, only lower
+ * it: else issuing at a high rate and buying back at a low one would pay.
  * @param c The company.
  * @param shares Number of new shares.
- * @return The money.
+ * @return The money, rounded down so that issuing in pieces does not bring more.
  */
 Money GetShareIssueProceeds(const Company *c, uint32_t shares)
 {
 	const uint32_t issued = c->shares.Issued();
-	const uint32_t others = issued - c->shares.Get(c->index);
 	const int64_t pool = GetShareDividendPool(c, c->dividend_paid);
+	int64_t owed_after = 0;
+	auto value = [&](bool rated) {
+		const ShareValueParts parts = GetShareValueParts(c, c->dividend_paid, rated);
+		const int64_t flat = GetShareSaleFlat(c, c->dividend_paid, parts, [&](ShareRegister &reg) {
+			reg.Issue(SHARE_HOLDER_MARKET, shares);
+			owed_after = GetShareDividendOwed(c, pool);
+		}, rated);
+		return ClampValuation(parts.earnings + flat);
+	};
+	const Money valuation = std::min(value(true), value(false));
 	/* The new shares get dividends for the running quarter as well, so the company owes more afterwards. */
-	const int64_t owed_more = GetShareDividendOwed(pool, others + shares, issued + shares) - GetShareDividendOwed(pool, others, issued);
-	return ShareIssueProceeds(GetShareValuation(c), issued, shares) + GetShareAccruedDividend(c, shares, c->dividend_paid) + Money{std::max<int64_t>(owed_more, 0)};
+	const int64_t owed_more = owed_after - GetShareDividendOwed(c, pool);
+	return ShareIssueProceeds(valuation, issued, shares, false) +
+			GetShareAccruedDividend(c, shares, c->dividend_paid) + Money{std::max<int64_t>(owed_more, 0)};
 }
 
 /**
@@ -611,11 +907,12 @@ Money ShareMarketSellProceeds(Money valuation, Money flat, uint32_t issued, uint
  * @param valuation Valuation of the company.
  * @param issued Issued shares before.
  * @param shares Number of new shares.
+ * @param round_up Round up instead of down.
  * @return The value of all new shares together.
  */
-Money ShareIssueProceeds(Money valuation, uint32_t issued, uint32_t shares)
+Money ShareIssueProceeds(Money valuation, uint32_t issued, uint32_t shares, bool round_up)
 {
-	return MulDivShares(static_cast<int64_t>(valuation), shares, issued, true);
+	return MulDivShares(static_cast<int64_t>(valuation), shares, issued, round_up);
 }
 
 /**
@@ -639,8 +936,28 @@ Money GetShareAccruedDividend(const Company *c, uint32_t shares, uint32_t paid)
  */
 Money GetShareBuyCost(const Company *c, uint32_t shares)
 {
-	return ShareMarketBuyCost(GetShareValuation(c), GetShareFlatPart(c, c->dividend_paid), c->shares.Issued(), c->shares.Get(SHARE_HOLDER_MARKET), shares) +
-			GetShareAccruedDividend(c, shares, c->dividend_paid);
+	const Money price = ShareMarketBuyCost(GetShareValuation(c), GetShareFlatPart(c, c->dividend_paid), c->shares.Issued(), c->shares.Get(SHARE_HOLDER_MARKET), shares);
+	return AddShareBuyPremium(price, c->dividend_paid) + GetShareAccruedDividend(c, shares, c->dividend_paid);
+}
+
+/**
+ * What the market asks on top when somebody buys from it: a tenth of the dividend rate, so up to 10%. Only buyers pay
+ * it.
+ * @param price Price without it.
+ * @param paid Paid dividend rate, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
+ * @return The price with it, rounded up.
+ */
+Money AddShareBuyPremium(Money price, uint32_t paid)
+{
+	static constexpr int64_t TENFOLD = int64_t{1000} * SHARE_DIVIDEND_UNITS;
+	return MulDivShares(static_cast<int64_t>(price), TENFOLD + std::min<uint32_t>(paid, 100 * SHARE_DIVIDEND_UNITS), TENFOLD, true);
+}
+
+/** Valuation which a company buying its own shares pays at least: the rate can raise it, not lower it. */
+static Money GetShareBuybackValuation(const Company *c)
+{
+	const ShareValueParts parts = GetShareValueParts(c, c->dividend_paid, false);
+	return std::max(GetShareValuation(c), ClampValuation(parts.earnings + parts.Flat()));
 }
 
 /**
@@ -657,22 +974,37 @@ std::optional<Money> GetShareBuyTotal(const Company *c, CompanyID buyer, uint32_
 {
 	Money cost = GetShareBuyCost(c, shares);
 	if (c->index != buyer) return cost;
-	cost = std::max(cost, ShareIssueProceeds(GetShareValuation(c), c->shares.Issued(), shares) + GetShareAccruedDividend(c, shares, c->dividend_paid));
+	const Money least = ShareIssueProceeds(GetShareBuybackValuation(c), c->shares.Issued(), shares, true);
+	cost = std::max(cost, AddShareBuyPremium(least, c->dividend_paid) + GetShareAccruedDividend(c, shares, c->dividend_paid));
 	const std::optional<Money> payment = GetShareBuybackPayment(c, cost, SHARE_HOLDER_MARKET, shares);
 	if (!payment.has_value()) return std::nullopt;
 	return cost + *payment;
 }
 
 /**
- * Money received for selling shares to the market.
+ * Money received for selling shares to the market, see #GetShareSaleFlat.
  * @param c Company whose shares are sold.
+ * @param seller Company selling them, \a c itself for its own shares.
  * @param shares Shares to sell, at most those the market does not hold.
+ * @param paid Paid dividend rate to count with.
  * @return The money.
  */
-Money GetShareSaleProceeds(const Company *c, uint32_t shares)
+Money GetShareSaleProceeds(const Company *c, CompanyID seller, uint32_t shares, uint32_t paid)
 {
-	return ShareMarketSellProceeds(GetShareValuation(c), GetShareFlatPart(c, c->dividend_paid), c->shares.Issued(), c->shares.Get(SHARE_HOLDER_MARKET), shares) +
-			GetShareAccruedDividend(c, shares, c->dividend_paid);
+	const ShareValueParts parts = GetShareValueParts(c, paid);
+	const int64_t flat = GetShareSaleFlat(c, paid, parts, [&](ShareRegister &reg) {
+		/* Nothing moves when the seller has not got that many, as in a mere quotation. */
+		if (seller != c->index && Company::IsValidID(seller)) reg.Move(seller, SHARE_HOLDER_MARKET, shares);
+	});
+	const Money valuation = ClampValuation(parts.earnings + flat);
+	return ShareMarketSellProceeds(valuation, std::min<Money>(flat, valuation), c->shares.Issued(), c->shares.Get(SHARE_HOLDER_MARKET), shares) +
+			GetShareAccruedDividend(c, shares, paid);
+}
+
+/** Money received for selling shares to the market at the paid dividend rate of now. */
+Money GetShareSaleProceeds(const Company *c, CompanyID seller, uint32_t shares)
+{
+	return GetShareSaleProceeds(c, seller, shares, c->dividend_paid);
 }
 
 /** Smallest block used to compare a price per share with the market, so that rounding of whole money units does not matter. */
@@ -689,9 +1021,10 @@ static uint32_t GetSharePriceBlock(uint32_t issued)
  * @param issued Issued shares of the company.
  * @param market_shares Shares of the company the market holds.
  * @param price Offered price per share.
+ * @param paid Paid dividend rate, see #AddShareBuyPremium.
  * @return Number of shares.
  */
-uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, Money price)
+uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, Money price, uint32_t paid)
 {
 	const uint32_t block = GetSharePriceBlock(issued);
 	/* The price of the next share only rises while the market sells, so search for the last acceptable one. */
@@ -700,7 +1033,7 @@ uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued,
 	while (low < high) {
 		const uint32_t middle = low + (high - low + 1) / 2;
 		const uint32_t from = std::min<uint32_t>(market_shares - middle, issued - block);
-		if (ShareMarketBuyCost(valuation, flat, issued, from + block, block) <= price * block) {
+		if (AddShareBuyPremium(ShareMarketBuyCost(valuation, flat, issued, from + block, block), paid) <= price * block) {
 			low = middle;
 		} else {
 			high = middle - 1;
@@ -716,13 +1049,27 @@ uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued,
  * @param flat Part of the valuation which does not follow the price curve.
  * @param issued Issued shares of the company.
  * @param market_shares Shares of the company the market holds.
+ * @param paid Paid dividend rate, see #AddShareBuyPremium.
  * @return Price per share.
  */
-Money ShareMinimumPrivatisationPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares)
+Money ShareMinimumPrivatisationPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, uint32_t paid)
 {
 	const uint32_t shares = std::max(market_shares, GetSharePriceBlock(issued));
-	const int64_t all = static_cast<int64_t>(ShareMarketBuyCost(valuation, flat, issued, shares, shares));
+	const int64_t all = static_cast<int64_t>(AddShareBuyPremium(ShareMarketBuyCost(valuation, flat, issued, shares, shares), paid));
 	return (all + shares - 1) / shares;
+}
+
+/**
+ * Lowest price per share of a tender offer which takes a company private now: the average price of buying all shares
+ * the market holds, with the dividend they have earned so far, which the market would be paid on top.
+ * @param c The company.
+ * @param market_shares Shares of the company the market holds.
+ * @return Price per share.
+ */
+Money GetShareMinimumPrivatisationPrice(const Company *c, uint32_t market_shares)
+{
+	return ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(c), GetShareFlatPart(c, c->dividend_paid), c->shares.Issued(), market_shares, c->dividend_paid) +
+			Money{MulDivShares(GetShareDividendPool(c, c->dividend_paid), 1, c->shares.Issued(), true)};
 }
 
 /**
@@ -770,16 +1117,22 @@ void InitShareHistory(Company *c)
 }
 
 /**
- * Move the paid dividend rate towards the target of the company by one month: by 2% of the difference.
+ * Move the paid dividend rate towards the target of the company by one month. It rises by 0 to #SHARE_DIVIDEND_RAISE
+ * points, however far away the target is, and it falls by 2% of the difference.
  * @param paid Rate so far, in units of 1 / #SHARE_DIVIDEND_UNITS percent.
  * @param target Target percentage.
+ * @param random Random number, only used while the rate rises.
  * @return The new rate.
  */
-uint32_t StepShareDividend(uint32_t paid, uint8_t target)
+uint32_t StepShareDividend(uint32_t paid, uint8_t target, uint32_t random)
 {
 	const int64_t difference = static_cast<int64_t>(target) * SHARE_DIVIDEND_UNITS - paid;
+	if (difference > 0) {
+		const int64_t step = static_cast<int64_t>(random % (SHARE_DIVIDEND_RAISE + 1)) * SHARE_DIVIDEND_UNITS;
+		return static_cast<uint32_t>(paid + std::min(step, difference));
+	}
 	/* Round away from zero, so that the target is reached in the end. */
-	const int64_t step = (difference * 2 + (difference > 0 ? 99 : -99)) / 100;
+	const int64_t step = (difference * 2 - 99) / 100;
 	return static_cast<uint32_t>(paid + step);
 }
 
@@ -848,7 +1201,7 @@ static constexpr uint SHARE_MARKET_SEED_MONTHS = 60;
 void SeedShareMarket()
 {
 	const uint64_t population = GetWorldPopulation();
-	if (_share_state.market_seeded || population == 0) return;
+	if (!_settings_game.economy.allow_shares || _share_state.market_seeded || population == 0) return;
 
 	_share_state.market_cash += ShareMarketInflow(population, _economy.inflation_prices) * SHARE_MARKET_SEED_MONTHS;
 	_share_state.market_seeded = true;
@@ -888,12 +1241,18 @@ TenderSettlement PlanTenderSettlement(const ShareTender &tender, Money funds)
 	const Money accrued = GetShareAccruedDividend(target, issued, target->dividend_paid);
 	const Money for_shares = tender.price - Money{MulDivShares(static_cast<int64_t>(accrued), 1, issued, true)};
 	const Money flat = GetShareFlatPart(target, target->dividend_paid);
-	uint32_t shares = for_shares > 0 ? ShareMarketSharesForPrice(valuation, flat, issued, market_shares, for_shares) : 0;
+	uint32_t shares = for_shares > 0 ? ShareMarketSharesForPrice(valuation, flat, issued, market_shares, for_shares, target->dividend_paid) : 0;
 	const int64_t affordable = std::max<int64_t>(static_cast<int64_t>(funds), 0) / static_cast<int64_t>(tender.price);
 	shares = static_cast<uint32_t>(std::min<int64_t>(shares, affordable));
 	/* A company pays for its own shares at least what they are worth, see #GetShareBuyTotal. */
-	if (tender.offerer == tender.target && tender.price < Money{MulDivShares(static_cast<int64_t>(valuation + accrued), 1, issued, true)}) shares = 0;
-	if (!CanReceiveShares(tender.offerer, tender.target, shares)) shares = issued / 2 > held ? issued / 2 - held : 0;
+	if (tender.offerer == tender.target) {
+		const Money least = AddShareBuyPremium(GetShareBuybackValuation(target), target->dividend_paid) + accrued;
+		if (tender.price < Money{MulDivShares(static_cast<int64_t>(least), 1, issued, true)}) shares = 0;
+	}
+	if (!CanReceiveShares(tender.offerer, SHARE_HOLDER_MARKET, tender.target, shares)) {
+		shares = std::min(shares, issued / 2 > held ? issued / 2 - held : 0);
+		if (!CanReceiveShares(tender.offerer, SHARE_HOLDER_MARKET, tender.target, shares)) shares = 0;
+	}
 
 	/* Buying its own shares, the company also pays the market for its part of the money which leaves. */
 	const bool own = tender.offerer == tender.target;
@@ -921,26 +1280,37 @@ TenderSettlement PlanTenderSettlement(const ShareTender &tender, Money funds)
 	plan.market_payment = buyback(shares).value_or(0);
 
 	if (tender.go_private && IsShareTwoThirds(held + shares, issued) &&
-			tender.price >= ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(target), flat, issued, tender.market_float) &&
-			CanReceiveShares(tender.offerer, tender.target, issued - held) &&
+			tender.price >= GetShareMinimumPrivatisationPrice(target, tender.market_float) &&
+			CanSqueezeOutShares(tender.offerer, tender.target) &&
 			/* Without giving money, the offering company cannot name a price which other companies then get. */
 			(_settings_game.economy.give_money || !HasOtherCompanyShareholders(target, tender.offerer))) {
 		/* The shares a company holds itself are not forced from it: the money for them would go to the company,
 		 * and so to the buyer, which would get that part of it for nothing. */
 		const uint32_t missing = issued - held - (own ? 0 : target->shares.Get(target->index));
+		if (missing != 0 && tender.price > Money{INT64_MAX / 8 / missing}) return plan;
 		const Money total = tender.price * missing;
 		/* Paying more than the shares are worth moves money to the sellers, of which the market is one anyway. */
 		Money payment = 0;
 		if (!own) {
 			const Money value = GetShareHoldingValue(target, missing);
+			/* With the parts of the market as they are once the offering company holds all of these shares. */
+			const std::vector<ShareHolding> holdings = target->shares.Holdings();
+			ShareRegister &reg = Company::Get(tender.target)->shares;
+			const ShareRegister saved = reg;
+			for (const ShareHolding &h : holdings) {
+				if (h.holder != tender.offerer && h.holder != tender.target) reg.Move(h.holder, tender.offerer, h.shares);
+			}
 			const uint32_t claim = GetShareMarketClaim(tender.offerer);
-			for (const ShareHolding &h : target->shares.Holdings()) {
+			bool payable = true;
+			for (const ShareHolding &h : holdings) {
 				if (h.holder == tender.offerer || h.holder == tender.target || h.holder == SHARE_HOLDER_MARKET) continue;
 				const Money excess = MulDivShares(static_cast<int64_t>(std::max<Money>(total - value, 0)), h.shares, missing, false);
 				const std::optional<Money> part = GetShareMarketPayment(excess, claim, GetShareMarketClaim(h.holder));
-				if (!part.has_value()) return plan;
-				payment += *part;
+				payable = payable && part.has_value();
+				if (part.has_value()) payment += *part;
 			}
+			reg = saved;
+			if (!payable) return plan;
 		}
 		if (total + payment <= funds) {
 			plan.squeeze_out = true;
@@ -992,7 +1362,14 @@ void SharesMonthlyLoop()
 {
 	if (!_settings_game.economy.allow_shares) return;
 
+	/* Here rather than on loading, so that all players of a network game do it at the same time. */
+	SeedShareMarket();
 	_share_state.market_cash += ShareMarketInflow(GetWorldPopulation(), _economy.inflation_prices);
+
+	for (Company *c : Company::Iterate()) {
+		c->share_intake = 0;
+		c->share_intake_issued = 0;
+	}
 
 	/* The random numbers are taken one by one, as the order of the evaluation of arguments differs between compilers. */
 	_share_state.wave = StepShareWalk(_share_state.wave, SHARE_WAVE_STEP, SHARE_WAVE_LOW, SHARE_WAVE_HIGH, Random());
@@ -1002,7 +1379,8 @@ void SharesMonthlyLoop()
 			const uint32_t event = Random();
 			StepShareMood(c->share_mood, c->share_bubble, walk, event);
 		}
-		c->dividend_paid = StepShareDividend(c->dividend_paid, c->dividend_rate);
+		const bool rising = c->dividend_paid < c->dividend_rate * SHARE_DIVIDEND_UNITS;
+		c->dividend_paid = StepShareDividend(c->dividend_paid, c->dividend_rate, rising ? Random() : 0);
 	}
 
 	/* A squeeze-out changes the list, so go through it by identifier. */

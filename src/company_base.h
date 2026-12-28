@@ -124,6 +124,8 @@ struct CompanyProperties {
 	Money share_seen_expenses = 0;           ///< Part of the expenses of the current quarter which is in \a share_history.
 	uint32_t share_issue_approved = 0;       ///< New shares the parent company allows to issue.
 	CompanyID share_issue_approver = CompanyID::Invalid(); ///< Parent company which gave \a share_issue_approved.
+	int64_t share_intake = 0;                ///< Shares of this company the stock market has taken this month.
+	uint32_t share_intake_issued = 0;        ///< New shares among \a share_intake.
 
 	CalTime::Year inaugurated_year{};        ///< Year of starting the company.
 	int32_t display_inaugurated_period = 0;  ///< Wallclock display period of starting the company.

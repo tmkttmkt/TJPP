@@ -129,6 +129,8 @@ static Money CalculateCompanyAssetValue(const Company *c)
 	Money owned_shares_value = 0;
 
 	for (const Company *co : Company::Iterate()) {
+		if (!_settings_game.economy.allow_shares) break;
+		/* Only the own assets of the held company count, so circles of holdings do not add to each other. */
 		if (co == c) continue;
 		const uint32_t shares_owned = co->shares.Get(c->index);
 

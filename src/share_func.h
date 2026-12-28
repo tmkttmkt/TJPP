@@ -31,11 +31,16 @@ struct ShareTradePayments {
 void InitializeShares();
 
 CompanyID GetParentCompany(CompanyID company);
-bool CanReceiveShares(CompanyID holder, CompanyID target, uint32_t shares);
+bool CanReceiveShares(CompanyID holder, CompanyID from, CompanyID target, uint32_t shares);
+bool CanSqueezeOutShares(CompanyID holder, CompanyID target);
+bool IsShareStructureOpen();
+ShareOfferID GetNextShareID();
+uint32_t GetShareRemovalCount();
 void TransferShares(Company *target, CompanyID from, CompanyID to, uint32_t shares);
 void IssueShares(Company *target, uint32_t shares);
 void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner);
 Money GetShareFunds(CompanyID company);
+Money GetShareUnpaidDividends(const Company *c);
 bool ShareOfferNeedsApproval(const ShareOffer &offer);
 bool HasOtherCompanyShareholders(const Company *target, CompanyID except);
 
@@ -69,8 +74,7 @@ inline bool IsShareTwoThirds(uint64_t held, uint32_t issued)
 }
 
 int64_t MulDivShares(int64_t value, int64_t factor, int64_t divisor, bool round_up);
-Money CalculateShareValuation(Money profit, Money dividend_profit, uint32_t paid, Money balance);
-Money GetShareDividendProfit(const Company *c);
+Money CalculateShareValuation(Money profit, Money balance);
 Money GetShareBalance(const Company *c, uint32_t paid);
 Money GetShareExpectedProfit(const Company *c);
 Money GetShareBaseValuation(const Company *c);
@@ -90,16 +94,23 @@ Money ShareMarketSellProceeds(Money valuation, Money flat, uint32_t issued, uint
 Money GetShareAccruedDividend(const Company *c, uint32_t shares, uint32_t paid);
 Money GetShareBuyCost(const Company *c, uint32_t shares);
 std::optional<Money> GetShareBuyTotal(const Company *c, CompanyID buyer, uint32_t shares);
-Money GetShareSaleProceeds(const Company *c, uint32_t shares);
-Money ShareIssueProceeds(Money valuation, uint32_t issued, uint32_t shares);
+Money GetShareSaleProceeds(const Company *c, CompanyID seller, uint32_t shares);
+Money GetShareSaleProceeds(const Company *c, CompanyID seller, uint32_t shares, uint32_t paid);
+Money ShareIssueProceeds(Money valuation, uint32_t issued, uint32_t shares, bool round_up = true);
 Money GetShareIssueProceeds(const Company *c, uint32_t shares);
-uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, Money price);
-Money ShareMinimumPrivatisationPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares);
+uint32_t ShareMarketSharesForPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, Money price, uint32_t paid = 0);
+Money ShareMinimumPrivatisationPrice(Money valuation, Money flat, uint32_t issued, uint32_t market_shares, uint32_t paid = 0);
+Money AddShareBuyPremium(Money price, uint32_t paid);
+int64_t GetShareRatedMoodFactor(int32_t wave, int32_t mood, int32_t bubble, bool recession, uint32_t paid);
+uint32_t GetShareIntakeLimit(uint32_t issued, uint32_t paid);
+uint32_t GetShareIntakeRoom(const Company *c, uint32_t paid);
+uint32_t GetShareIntakeRoom(const Company *c);
+Money GetShareMinimumPrivatisationPrice(const Company *c, uint32_t market_shares);
 Money ShareMarketInflow(uint64_t population, uint64_t inflation);
 
 void RecordShareMonths();
 void InitShareHistory(Company *c);
-uint32_t StepShareDividend(uint32_t paid, uint8_t target);
+uint32_t StepShareDividend(uint32_t paid, uint8_t target, uint32_t random);
 int32_t StepShareWalk(int32_t value, int32_t step, int32_t low, int32_t high, uint32_t random);
 void StepShareMood(int32_t &mood, int32_t &bubble, uint32_t random_walk, uint32_t random_event);
 uint32_t GetShareMoodFactor(int32_t wave, int32_t mood, int32_t bubble, bool recession);

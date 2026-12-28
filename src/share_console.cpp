@@ -118,8 +118,10 @@ static std::string DividendText(uint32_t paid)
 static void PrintShareRegister(const Company *c)
 {
 	const uint32_t issued = c->shares.Issued();
-	IConsolePrint(CC_INFO, "{}: {}, parent: {}, {} shares issued, dividend target: {}%, paid: {}", CompanyLabel(c->index),
-			c->shares_public ? "public" : "private", CompanyLabel(GetParentCompany(c->index)), issued, c->dividend_rate, DividendText(c->dividend_paid));
+	/* The target of the dividend rate tells where the price is going, so only the company itself sees it. */
+	const std::string target = c->index == _local_company ? fmt::format("target: {}%, ", c->dividend_rate) : std::string{};
+	IConsolePrint(CC_INFO, "{}: {}, parent: {}, {} shares issued, dividend {}paid: {}", CompanyLabel(c->index),
+			c->shares_public ? "public" : "private", CompanyLabel(GetParentCompany(c->index)), issued, target, DividendText(c->dividend_paid));
 	for (const ShareHolding &h : c->shares.Holdings()) {
 		const uint64_t part = uint64_t{h.shares} * 10000 / issued;
 		IConsolePrint(CC_DEFAULT, "    {}: {} shares ({}.{:02}%)", CompanyLabel(h.holder), h.shares, part / 100, part % 100);
@@ -166,12 +168,13 @@ static void PrintShareMarket()
 		const uint32_t issued = c->shares.Issued();
 		const uint32_t block = std::max<uint32_t>(issued / 100, 1);
 		const uint32_t buyable = std::min(held, block);
-		const uint32_t sellable = std::min(issued - held, block);
-		IConsolePrint(CC_DEFAULT, "    {}{}: valuation {}, {} of {} shares on the market, buy {} shares for {}, sell {} shares for {}",
+		const uint32_t room = c->shares_public ? GetShareIntakeRoom(c) : GetShareIntakeRoom(c, SHARE_LISTING_DIVIDEND * SHARE_DIVIDEND_UNITS);
+		const uint32_t sellable = std::min({issued - held, block, room});
+		IConsolePrint(CC_DEFAULT, "    {}{}: valuation {}, {} of {} shares on the market, buy {} shares for {}, sell {} shares for {}, takes {} more this month",
 				CompanyLabel(c->index), c->shares_public ? "" : " (private, only the company itself can buy them back)",
 				static_cast<int64_t>(GetShareValuation(c)), held, issued,
 				buyable, static_cast<int64_t>(GetShareBuyCost(c, buyable)),
-				sellable, static_cast<int64_t>(GetShareSaleProceeds(c, sellable)));
+				sellable, static_cast<int64_t>(GetShareSaleProceeds(c, _local_company, sellable)), room);
 	}
 }
 
@@ -191,13 +194,15 @@ static void PrintShareQuote(const Company *c, uint32_t shares)
 	} else {
 		IConsolePrint(CC_DEFAULT, "    the market only has {} shares to sell", held);
 	}
-	if (shares <= issued - held) {
-		IConsolePrint(CC_DEFAULT, "    selling {} shares pays {}", shares, static_cast<int64_t>(GetShareSaleProceeds(c, shares)));
+	const uint32_t room = c->shares_public ? GetShareIntakeRoom(c) : GetShareIntakeRoom(c, SHARE_LISTING_DIVIDEND * SHARE_DIVIDEND_UNITS);
+	IConsolePrint(CC_DEFAULT, "    the market takes {} more shares this month, sales and new shares together", room);
+	if (shares <= issued - held && shares <= room) {
+		IConsolePrint(CC_DEFAULT, "    selling {} shares pays {}", shares, static_cast<int64_t>(GetShareSaleProceeds(c, _local_company, shares)));
 	}
-	if (uint64_t{issued} + shares <= SHARES_MAX_ISSUED) {
+	if (uint64_t{issued} + shares <= SHARES_MAX_ISSUED && shares <= room) {
 		IConsolePrint(CC_DEFAULT, "    issuing {} new shares pays {}", shares, static_cast<int64_t>(GetShareIssueProceeds(c, shares)));
 	}
-	IConsolePrint(CC_DEFAULT, "    lowest price per share to take it private: {}", static_cast<int64_t>(ShareMinimumPrivatisationPrice(GetSharePrivatisationValuation(c), GetShareFlatPart(c, c->dividend_paid), issued, held)));
+	IConsolePrint(CC_DEFAULT, "    lowest price per share to take it private: {}", static_cast<int64_t>(GetShareMinimumPrivatisationPrice(c, held)));
 }
 
 static void PrintShareHelp()
@@ -323,7 +328,7 @@ bool ConShare(std::span<std::string_view> argv)
 	for (const auto &[name, offer_action] : offer_actions) {
 		if (action != name || args.size() != 1) continue;
 		auto id = ParseShareNumber<ShareOfferID>(args[0], "offer number");
-		if (id.has_value()) RunShareCommand<Commands::ShareOfferRespond>(actor, *id, offer_action);
+		if (id.has_value()) RunShareCommand<Commands::ShareOfferRespond>(actor, *id, offer_action, Money{INT64_MAX});
 		return true;
 	}
 
