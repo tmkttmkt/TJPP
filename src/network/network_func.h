@@ -91,6 +91,9 @@ bool NetworkServerChangeClientName(ClientID client_id, const std::string &new_na
 
 
 void NetworkServerDoMove(ClientID client_id, CompanyID company_id);
+void NetworkServerForgetShareHome(CompanyID company);
+void NetworkServerEvictShareHome(CompanyID company);
+void NetworkServerInheritCompanyPassword(CompanyID from, CompanyID to);
 void NetworkServerSendRcon(ClientID client_id, ExtendedTextColour colour_code, std::string_view string);
 void NetworkServerSendRconDenied(ClientID client_id);
 void NetworkServerSendChat(NetworkAction action, NetworkChatDestinationType type, int dest, std::string_view msg, ClientID from_id, NetworkTextMessageData data = NetworkTextMessageData(), bool from_admin = false);

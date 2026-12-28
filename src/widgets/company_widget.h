@@ -34,8 +34,11 @@ enum CompanyWidgets : WidgetID {
 	WID_C_COLOUR_SCHEME,              ///< Button to change colour scheme.
 	WID_C_PRESIDENT_NAME,             ///< Button to change president name.
 	WID_C_COMPANY_NAME,               ///< Button to change company name.
-	WID_C_BUY_SHARE,                  ///< Button to buy a share.
-	WID_C_SELL_SHARE,                 ///< Button to sell a share.
+	WID_C_BUY_SHARE,                  ///< Unused, shares are traded with the console command 'share'.
+	WID_C_SELL_SHARE,                 ///< Unused, shares are traded with the console command 'share'.
+
+	WID_C_SELECT_SHARES,              ///< Shares button, hidden when shares are disabled.
+	WID_C_SHARES,                     ///< Button to open the shares of the company.
 
 	WID_C_SELECT_VIEW_BUILD_HQ,       ///< Panel about HQ.
 	WID_C_VIEW_HQ,                    ///< Button to view the HQ.
@@ -45,6 +48,10 @@ enum CompanyWidgets : WidgetID {
 	WID_C_RELOCATE_HQ,                ///< Button to relocate the HQ.
 
 	WID_C_VIEW_INFRASTRUCTURE,        ///< Panel about infrastructure.
+
+	WID_C_SELECT_SUBSIDIARY,          ///< Selection widget for the subsidiary buttons.
+	WID_C_FOUND_SUBSIDIARY,           ///< Button to found a subsidiary.
+	WID_C_EVICT,                      ///< Button to remove the players of a subsidiary.
 
 	WID_C_SELECT_GIVE_MONEY,          ///< Selection widget for the give money button.
 	WID_C_GIVE_MONEY,                 ///< Button to give money.

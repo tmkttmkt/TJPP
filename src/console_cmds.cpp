@@ -39,6 +39,7 @@
 #include "timer/timer.h"
 #include "timer/timer_game_calendar.h"
 #include "company_func.h"
+#include "share_func.h"
 #include "gamelog.h"
 #include "ai/ai.hpp"
 #include "ai/ai_config.hpp"
@@ -1239,8 +1240,9 @@ static bool ConJoinCompany(std::span<std::string_view> argv)
 		return true;
 	}
 
-	/* Check if the company requires a password */
-	if (NetworkCompanyIsPassworded(*company_id) && argv.size() < 3) {
+	/* Check if the company requires a password, players of a parent company need none. */
+	const bool needs_password = NetworkCompanyIsPassworded(*company_id) && !IsInShareGroup(GetShareHome(), *company_id);
+	if (needs_password && argv.size() < 3) {
 		IConsolePrint(CC_ERROR, "Company {} requires a password to join.", *company_id + 1);
 		return true;
 	}
@@ -1249,7 +1251,7 @@ static bool ConJoinCompany(std::span<std::string_view> argv)
 	if (_network_server) {
 		NetworkServerDoMove(ClientID::Server, *company_id);
 	} else {
-		NetworkClientRequestMove(*company_id, NetworkCompanyIsPassworded(*company_id) ? argv[2] : "");
+		NetworkClientRequestMove(*company_id, needs_password ? argv[2] : "");
 	}
 
 	return true;
@@ -2493,6 +2495,11 @@ static bool ConCompanyPassword(std::span<std::string_view> argv)
 	if (!Company::IsValidHumanID(company_id)) {
 		IConsolePrint(CC_ERROR, errormsg);
 		return false;
+	}
+
+	if (company_id == _local_company && IsRestrictedShareGuest(GetShareHome(), company_id)) {
+		IConsolePrint(CC_ERROR, "Only a parent company holding every share may change the password of a subsidiary.");
+		return true;
 	}
 
 	password = NetworkChangeCompanyPassword(company_id, password);
@@ -4562,6 +4569,8 @@ static bool ConDumpInfo(std::span<std::string_view> argv)
 	return false;
 }
 
+bool ConShare(std::span<std::string_view> argv);
+
 /** Console command registration. */
 void IConsoleStdLibRegister()
 {
@@ -4639,6 +4648,7 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("rescan_game",             ConRescanGame);
 
 	IConsole::CmdRegister("companies",               ConCompanies);
+	IConsole::CmdRegister("share",                   ConShare);
 	IConsole::AliasRegister("players",               "companies");
 
 	/* networking functions */

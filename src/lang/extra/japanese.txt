@@ -154,12 +154,179 @@ STR_TRADITIONAL_AIRCRAFT_NAME                                   :航空機{COMMA
 # Modifier key toggle window
 
 STR_CONFIG_SETTING_ALLOW_SHARES                                 :他社株の取引許容: {STRING}
-STR_CONFIG_SETTING_ALLOW_SHARES_HELPTEXT                        :有効にすると、ライバル会社の株式を取引できるようになります。この設定を有効にしても、目的の社が設立から丸5年経過していない場合は取引できません
+STR_CONFIG_SETTING_ALLOW_SHARES_HELPTEXT                        :有効にすると、株の画面またはコンソール命令 share で会社どうし及び市場との株式取引ができるようになります。株式の公開には、会社が一定の年数を経過している必要があります
+
+STR_CONFIG_SETTING_SHARE_SPECULATION                            :株価の投機的な変動: {STRING}
+STR_CONFIG_SETTING_SHARE_SPECULATION_HELPTEXT                   :有効にすると、会社ごとの株価が乱数でも上下し、まれにバブルや暴落が起きます。市場全体の景気の波と不況は、この設定に関係なく株価に反映されます
 
 STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES                         :株式を取引するための最低会社年齢：{STRING}
 STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES_HELPTEXT                :他の人が彼らから株式を売買できるように、会社の最低年齢を設定します。
 
 STR_COMPANY_VIEW_SHARES_OWNED_BY                                :{WHITE}({1:COMPANY}が株式の{0:COMMA}%を保有)
+STR_COMPANY_VIEW_SHARES_ON_MARKET                               :{WHITE}(株式の{0:COMMA}%が市場に流通)
+STR_COMPANY_VIEW_SHARES_BUTTON                                  :{BLACK}株
+STR_COMPANY_VIEW_SHARES_TOOLTIP                                 :{BLACK}この会社の株の持ち主を表示して取引します
+
+STR_SHARES_CAPTION                                              :{WHITE}{0:COMPANY}の株 {1:COMPANY_NUM}
+STR_SHARES_STATE_PUBLIC                                         :{BLACK}公開会社　配当の目標: {WHITE}{COMMA}%{BLACK}　実際: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PRIVATE                                        :{BLACK}非公開会社　配当の目標: {WHITE}{COMMA}%{BLACK}　実際: {WHITE}{DECIMAL}%
+STR_SHARES_PARENT                                               :{BLACK}親会社: {WHITE}{COMPANY}
+STR_SHARES_PARENT_NONE                                          :{BLACK}親会社: {WHITE}なし
+STR_SHARES_PRICE                                                :{BLACK}株価(100株): {WHITE}{CURRENCY_LONG}{BLACK}　市場の保有: {WHITE}{COMMA}{BLACK}株 / 発行 {WHITE}{COMMA}{BLACK}株
+STR_SHARES_MARKET_BUY_PRICE                                     :{BLACK}市場から{COMMA}株を買う値段: {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_BUY_NONE                                      :{BLACK}市場に売る株はありません
+STR_SHARES_MARKET_SELL_PRICE                                    :{BLACK}市場へ{COMMA}株を売る値段: {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_SELL_NONE                                     :{BLACK}全ての株を市場が持っています
+STR_SHARES_PRIVATISATION_PRICE                                  :{BLACK}非公開化の最低価格(1株): {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_CASH                                          :{BLACK}市場の資金: {WHITE}{CURRENCY_LONG}
+STR_SHARES_OWN                                                  :{BLACK}自社の保有: {WHITE}{COMMA}株{BLACK}　株に使える資金(借入金を除く): {WHITE}{CURRENCY_LONG}
+STR_SHARES_NOTE_SPECTATOR                                       :{GOLD}観戦中は取引できません。
+STR_SHARES_NOTE_NO_DIRECT_TRADE                                 :{GOLD}送金が無効な設定のため、会社どうしの取引はできません。
+STR_SHARES_NOTE_AGE                                             :{GOLD}上場には設立から{COMMA}年が必要です(現在{COMMA}年)。
+STR_SHARES_NOTE_PRIVATE_MARKET                                  :{GOLD}市場の株は発行会社だけが買い戻せます。
+STR_SHARES_HOLDERS                                              :{BLACK}持ち主({COMMA})
+STR_SHARES_HOLDER_COMPANY                                       :{WHITE}{COMPANY} {COMPANY_NUM}
+STR_SHARES_HOLDER_MARKET                                        :{WHITE}株式市場
+STR_SHARES_HOLDER_AMOUNT                                        :{WHITE}{COMMA}株 ({DECIMAL}%)
+STR_SHARES_DROPDOWN_COMPANY                                     :{COMPANY} {COMPANY_NUM}
+
+STR_SHARES_BUY_BUTTON                                           :{BLACK}市場で買う
+STR_SHARES_BUY_TOOLTIP                                          :{BLACK}株式市場から株を買います
+STR_SHARES_SELL_BUTTON                                          :{BLACK}市場へ売る
+STR_SHARES_SELL_TOOLTIP                                         :{BLACK}自社が持つ株を株式市場へ売ります
+STR_SHARES_PUBLISH_BUTTON                                       :{BLACK}上場する
+STR_SHARES_PUBLISH_TOOLTIP                                      :{BLACK}自社株を市場へ売って株式を公開します
+STR_SHARES_TENDER_BUTTON                                        :{BLACK}公開買付け
+STR_SHARES_TENDER_TOOLTIP                                       :{BLACK}全ての持ち主に1株あたりの値段を3か月間提示します
+STR_SHARES_TENDER_PRIVATE_BUTTON                                :{BLACK}非公開化買付け
+STR_SHARES_TENDER_PRIVATE_TOOLTIP                               :{BLACK}3分の2に達したら他の持ち主の分を強制的に買い取って非公開にする公開買付けです。会社の自社株は残ります
+STR_SHARES_OFFER_BUTTON                                         :{BLACK}相手に提示
+STR_SHARES_OFFER_TOOLTIP                                        :{BLACK}自社が持つ株を、相手と値段を決めて提示します(相対取引)
+STR_SHARES_DIVIDEND_BUTTON                                      :{BLACK}配当率
+STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}他の株主へ払う四半期利益の割合の目標を設定します。実際の割合は毎月、差の2%ずつ目標へ寄ります
+STR_SHARES_MARKET_BUTTON                                        :{BLACK}株式市場
+STR_SHARES_MARKET_TOOLTIP                                       :{BLACK}全ての会社の株価を表示します
+
+STR_GRAPH_MENU_SHARE_MARKET                                     :株式市場
+STR_SHARES_MARKET_CAPTION                                       :{WHITE}株式市場
+STR_SHARES_MARKET_INFLOW                                        :{BLACK}市場に毎月入る資金: {WHITE}{CURRENCY_LONG}
+STR_SHARES_COLUMN_COMPANY                                       :{BLACK}会社
+STR_SHARES_COLUMN_PRICE                                         :{BLACK}株価(100株)
+STR_SHARES_COLUMN_FLOAT                                         :{BLACK}市場の保有 / 発行
+STR_SHARES_COLUMN_STATE                                         :{BLACK}状態
+STR_SHARES_ROW_PRICE                                            :{WHITE}{CURRENCY_LONG}
+STR_SHARES_ROW_FLOAT                                            :{WHITE}{COMMA} / {COMMA}株
+STR_SHARES_ROW_PUBLIC                                           :{WHITE}公開
+STR_SHARES_ROW_PRIVATE                                          :{WHITE}非公開
+STR_SHARES_MARKET_LIST_TOOLTIP                                  :{BLACK}会社をクリックするとその株の画面を開きます
+
+STR_SHARES_OFFERS_BUTTON                                        :{BLACK}提示一覧
+STR_SHARES_OFFERS_TOOLTIP                                       :{BLACK}未成立の提示と公開買付けを表示して応じます
+STR_SHARES_OFFERS_CAPTION                                       :{WHITE}株の提示・公開買付け・送金申請
+STR_SHARES_OFFERS_NONE                                          :{BLACK}未成立の提示はありません。
+STR_SHARES_OFFERS_LIST_TOOLTIP                                  :{BLACK}クリックして提示を選びます
+STR_SHARES_OFFER_LINE                                           :{WHITE}提示{0:NUM}: {1:STRING}が{4:STRING}へ{3:STRING}の株{2:COMMA}株を提示
+STR_SHARES_OFFER_DETAIL                                         :{SILVER}総額{CURRENCY_LONG}
+STR_SHARES_OFFER_DETAIL_WAITING                                 :{SILVER}総額{CURRENCY_LONG}　発行会社の承認待ち
+STR_SHARES_OFFER_DETAIL_APPROVED                                :{SILVER}総額{CURRENCY_LONG}　発行会社の承認済み
+STR_SHARES_TENDER_LINE                                          :{WHITE}公開買付け{NUM}: {STRING}が{STRING}の株を買付け
+STR_SHARES_TENDER_DETAIL                                        :{SILVER}1株{CURRENCY_LONG}　残り{COMMA}か月
+STR_SHARES_TENDER_DETAIL_PRIVATE                                :{SILVER}1株{CURRENCY_LONG}　残り{COMMA}か月　非公開化を目的
+STR_SHARES_SELECT_HINT                                          :{BLACK}一覧から提示を選んでください。
+STR_SHARES_SELECTED_OK                                          :{BLACK}選んだ提示への操作を押してください。
+STR_SHARES_CANNOT_ACCEPT                                        :{BLACK}承諾できません {STRING}
+STR_SHARES_CANNOT_SELL                                          :{BLACK}応募できません {STRING}
+STR_SHARES_ACCEPT_BUTTON                                        :{BLACK}承諾
+STR_SHARES_ACCEPT_TOOLTIP                                       :{BLACK}代金を払って株を受け取ります
+STR_SHARES_REJECT_BUTTON                                        :{BLACK}拒否
+STR_SHARES_REJECT_TOOLTIP                                       :{BLACK}提示を断ります
+STR_SHARES_APPROVE_BUTTON                                       :{BLACK}承認
+STR_SHARES_APPROVE_TOOLTIP                                      :{BLACK}発行会社として株の移動を認めます
+STR_SHARES_TENDER_ACCEPT_BUTTON                                 :{BLACK}公開買付けに応募
+STR_SHARES_TENDER_ACCEPT_TOOLTIP                                :{BLACK}自社の株を公開買付けに応じて売ります
+STR_SHARES_WITHDRAW_BUTTON                                      :{BLACK}取り下げ
+STR_SHARES_WITHDRAW_TOOLTIP                                     :{BLACK}自社が出した提示や公開買付けを終わらせます
+STR_SHARES_QUERY_TENDER_SELL                                    :{WHITE}応募する株数
+STR_SHARES_CONFIRM_ACCEPT                                       :{WHITE}{2:COMPANY} {3:COMPANY_NUM}{}の株{1:COMMA}株を{}{0:CURRENCY_LONG}で買いますか?
+STR_SHARES_CONFIRM_TENDER_SELL                                  :{WHITE}{1:COMPANY} {2:COMPANY_NUM}{}の株{0:COMMA}株を{}{3:CURRENCY_LONG}で売りますか?
+STR_ERROR_CAN_T_RESPOND_OFFER                                   :{WHITE}提示に応じられません
+
+STR_NEWS_SHARE_OFFER                                            :{BIG_FONT}{BLACK}{0:COMPANY}が{2:COMPANY}の株{1:COMMA}株を{3:CURRENCY_LONG}で貴社に提示しています。クリックで提示一覧を開きます。
+STR_NEWS_SHARE_APPROVAL                                         :{BIG_FONT}{BLACK}{0:COMPANY}が貴社の株{1:COMMA}株を{2:COMPANY}へ渡す取引に承認を求めています。クリックで提示一覧を開きます。
+STR_NEWS_SHARE_TENDER                                           :{BIG_FONT}{BLACK}{0:COMPANY}が{1:COMPANY}の株を1株{2:CURRENCY_LONG}で公開買付けします。クリックで提示一覧を開きます。
+
+STR_SHARES_QUERY_BUY                                            :{WHITE}買う株数
+STR_SHARES_QUERY_SELL                                           :{WHITE}売る株数
+STR_SHARES_QUERY_PUBLISH                                        :{WHITE}市場へ売る自社株の数
+STR_SHARES_QUERY_TENDER                                         :{WHITE}1株あたりの値段
+STR_SHARES_QUERY_DIVIDEND                                       :{WHITE}配当の目標(利益に対する%)
+STR_SHARES_QUERY_OFFER                                          :{WHITE}株の提示
+STR_SHARES_QUERY_OFFER_SHARES                                   :{WHITE}株数:
+STR_SHARES_QUERY_OFFER_PRICE                                    :{WHITE}総額:
+
+STR_SHARES_CONFIRM_CAPTION                                      :{WHITE}株の取引の確認
+STR_SHARES_CONFIRM_BUY                                          :{WHITE}{1:COMPANY} {2:COMPANY_NUM}{}の株{0:COMMA}株を{}{3:CURRENCY_LONG}で買いますか?
+STR_SHARES_CONFIRM_SELL                                         :{WHITE}{1:COMPANY} {2:COMPANY_NUM}{}の株{0:COMMA}株を{}{3:CURRENCY_LONG}で売りますか?
+STR_SHARES_CONFIRM_PUBLISH                                      :{WHITE}自社株{0:COMMA}株を{}{1:CURRENCY_LONG}で市場へ売って{}上場しますか?
+STR_SHARES_CONFIRM_TENDER                                       :{WHITE}{1:COMPANY} {2:COMPANY_NUM}{}の株を1株{0:CURRENCY_LONG}で{}公開買付けしますか?{}すぐに市場へ支払う額: {3:CURRENCY_LONG}
+STR_SHARES_CONFIRM_TENDER_PRIVATE                               :{WHITE}{1:COMPANY} {2:COMPANY_NUM}{}を非公開化する公開買付けを{}1株{0:CURRENCY_LONG}で行いますか?{}すぐに支払う額: {3:CURRENCY_LONG}
+STR_SHARES_CONFIRM_OFFER                                        :{WHITE}{3:COMPANY} {4:COMPANY_NUM}に{}{1:COMPANY} {2:COMPANY_NUM}の株{0:COMMA}株を{}総額{5:CURRENCY_LONG}で提示しますか?
+
+STR_ERROR_CAN_T_BUY_SHARES                                      :{WHITE}株を買えません
+STR_ERROR_CAN_T_SELL_SHARES                                     :{WHITE}株を売れません
+STR_ERROR_CAN_T_GO_PUBLIC                                       :{WHITE}上場できません
+STR_ERROR_CAN_T_TENDER_SHARES                                   :{WHITE}公開買付けを実施できません
+STR_ERROR_CAN_T_OFFER_SHARES                                    :{WHITE}株を提示できません
+STR_ERROR_CAN_T_SET_DIVIDEND                                    :{WHITE}配当率を変更できません
+STR_ERROR_SHARES_NOT_ENOUGH                                     :{WHITE}... 株数が足りません
+STR_ERROR_SHARES_TOO_MANY_OFFERS                                :{WHITE}... 未成立の提示が多すぎます
+STR_ERROR_SHARES_NO_OFFER                                       :{WHITE}... 該当する提示がありません
+STR_ERROR_SHARES_NOT_YOUR_OFFER                                 :{WHITE}... この提示に対してその操作はできません
+STR_ERROR_SHARES_NEED_APPROVAL                                  :{WHITE}... 非公開会社であり、発行会社の承認がありません
+STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... 親子関係が循環します
+STR_ERROR_SHARES_ALREADY_PUBLIC                                 :{WHITE}... 既に公開会社です
+STR_ERROR_SHARES_NOT_PUBLIC                                     :{WHITE}... 公開会社ではありません
+STR_ERROR_SHARES_MARKET_FUNDS                                   :{WHITE}... 市場の資金が足りません
+STR_ERROR_SHARES_PRICE_LIMIT                                    :{WHITE}... 価格が指定の範囲を超えています
+STR_ERROR_SHARES_PRICE_TOO_LOW                                  :{WHITE}... 非公開化するには価格が低すぎます
+STR_ERROR_SHARES_TENDER_EXISTS                                  :{WHITE}... この会社への公開買付けは既に実施中です
+STR_ERROR_SHARES_TENDER_FUNDS                                   :{WHITE}... 買付ける側の自己資金が足りません
+STR_ERROR_SHARES_OWN_FUNDS                                      :{WHITE}... 借入金は株の代金に使えません
+STR_ERROR_SHARES_NO_DIRECT_TRADE                                :{WHITE}... 送金が無効な設定では、会社どうしで株を取引できません
+STR_ERROR_SHARES_SUBSIDIARY_MONEY                               :{WHITE}自社株が3分の2に満たない会社はできません。送金は持ち主の承認があればできます
+STR_ERROR_SHARES_TOO_CHEAP                                      :{WHITE}他の株主がいる会社は、他社の株を純資産より安く譲れません
+STR_ERROR_SHARES_GUEST                                          :{WHITE}全株を持つ親会社の人でないと、この操作はできません
+STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... この会社の全株は持っていません
+STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... これ以上会社を増やせません
+STR_SHARES_VALUATION                                            :{BLACK}市場の評価額: {WHITE}{CURRENCY_LONG}{BLACK}　予想年間利益: {WHITE}{CURRENCY_LONG}
+STR_SHARES_ISSUE_PRICE                                          :{BLACK}{COMMA}株の増資で得る額: {WHITE}{CURRENCY_LONG}
+STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}親会社が承認した増資の残り: {WHITE}{COMMA}{BLACK}株
+STR_SHARES_ISSUE_BUTTON                                         :{BLACK}増資
+STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}新しい株を1株の価値の値段で市場へ売ります。持ち主の割合は下がり、会社の金は増えます
+STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}増資を承認
+STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}親会社として、この会社の増資を承認します
+STR_SHARES_QUERY_ISSUE                                          :{WHITE}増資する株数
+STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}承認する増資の株数(0で取消)
+STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}{COMMA}株を増資して市場へ売り、{}{CURRENCY_LONG}を受け取りますか?
+STR_SHARES_MONEY_LINE                                           :{WHITE}送金申請{0:NUM}: {1:STRING}が{3:STRING}へ{2:CURRENCY_LONG}を送金
+STR_SHARES_MONEY_DETAIL                                         :{SILVER}賛成: 会社が持つ株の{DECIMAL}%(可決には3分の2)　市場の持分として別に{CURRENCY_LONG}を支払う
+STR_NEWS_SHARE_ISSUE_APPROVAL                                   :{BIG_FONT}{BLACK}{COMPANY}があなたの会社の{COMMA}株の増資を承認しました。
+STR_NEWS_SHARE_MONEY_REQUEST                                    :{BIG_FONT}{BLACK}{0:COMPANY}が{2:COMPANY}への{1:CURRENCY_LONG}の送金に、株主としての承認を求めています。クリックで提示一覧を開きます。
+STR_NEWS_SHARE_MONEY_SENT                                       :{BIG_FONT}{BLACK}{0:COMPANY}が株主の承認により{1:CURRENCY_LONG}を{2:COMPANY}へ送金しました。
+STR_ERROR_CAN_T_ISSUE_SHARES                                    :{WHITE}増資できません
+STR_ERROR_CAN_T_APPROVE_ISSUE                                   :{WHITE}増資を承認できません
+STR_ERROR_SHARES_TOO_MANY_SHARES                                :{WHITE}... これ以上は株を増やせません
+STR_ERROR_SHARES_ISSUE_APPROVAL                                 :{WHITE}... 親会社がその株数の増資を承認していません
+STR_ERROR_SHARES_NOT_PARENT                                     :{WHITE}... 親会社でなければできません(会社に自社株が残る間は、その会社からの依頼が要ります)
+STR_ERROR_SHARES_MARKET_PART                                    :{WHITE}この金のうち株式市場の持分を支払えません
+STR_ERROR_SHARES_NO_VOTE_NEEDED                                 :{WHITE}... この会社は承認なしで送金できます
+STR_ERROR_CAN_T_FOUND_SUBSIDIARY                                :{WHITE}子会社を設立できません...
+STR_ERROR_CAN_T_EVICT                                           :{WHITE}追い出せません...
+STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}子会社を設立
+STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}全株をこの会社が持つ新しい会社を作ります
+STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}子会社への出資額
+STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}追い出し
+STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}全株を持つこの子会社の人を観戦へ移します
 
 STR_COMPANY_VIEW_BUY_SHARE_BUTTON                               :{BLACK}会社株の25%を買収
 STR_COMPANY_VIEW_SELL_SHARE_BUTTON                              :{BLACK}会社株の25%を売却

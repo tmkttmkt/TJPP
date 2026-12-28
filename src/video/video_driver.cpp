@@ -216,11 +216,14 @@ void VideoDriver::InvalidateGameOptionsWindow()
 	InvalidateWindowClassesData(WindowClass::GameOptions, 3);
 }
 
+/** Version of TJPP, shown in the title bar. Change it with each release. */
+static constexpr std::string_view TJPP_VERSION = "0.2.0-dev";
+
 /**
  * Get the caption to use for the game's title bar.
  * @return The caption.
  */
 /* static */ std::string VideoDriver::GetCaption()
 {
-	return "OpenTTD TJPP";
+	return "OpenTTD TJPP " + std::string(TJPP_VERSION);
 }

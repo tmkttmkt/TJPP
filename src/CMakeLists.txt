@@ -499,6 +499,16 @@ add_files(
     signal_type.h
     signature.cpp
     signature.h
+    share.cpp
+    share_base.h
+    share_cmd.cpp
+    share_cmd.h
+    share_console.cpp
+    share_func.h
+    share_gui.cpp
+    share_gui.h
+    share_market.cpp
+    share_type.h
     signs.cpp
     signs_base.h
     signs_cmd.cpp

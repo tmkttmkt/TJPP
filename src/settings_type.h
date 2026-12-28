@@ -883,6 +883,7 @@ struct EconomySettings {
 	bool     bribe;                          ///< enable bribing the local authority
 	EconomyType type;                        ///< economy type (original/smooth/frozen)
 	bool     allow_shares;                   ///< allow the buying/selling of shares
+	bool     share_speculation;              ///< share prices also move with speculation in each company
 	uint8_t  min_years_for_shares;           ///< minimum age of a company for it to trade shares
 	uint8_t  feeder_payment_share;           ///< percentage of leg payment to virtually pay in feeder systems
 	uint8_t  dist_local_authority;           ///< distance for town local authority, default 20

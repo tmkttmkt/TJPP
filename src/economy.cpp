@@ -10,6 +10,7 @@
 #include "stdafx.h"
 #include "cargo_income_func.h"
 #include "company_cmd.h"
+#include "share_func.h"
 #include "company_func.h"
 #include "command_func.h"
 #include "industry.h"
@@ -107,7 +108,15 @@ CargoScaler _town_cargo_scaler;
 CargoScaler _industry_cargo_scaler;
 CargoScaler _industry_inverse_cargo_scaler;
 
-extern int GetAmountOwnedBy(const Company *c, Owner owner);
+/**
+ * Value of a whole company for another company which holds shares of it: its assets and money without its loan.
+ * @param co The company whose shares are held.
+ * @return The value.
+ */
+static Money CalculateHeldCompanyValue(const Company *co)
+{
+	return std::max<Money>(CalculateCompanyValueExcludingShares(co) + co->money - co->current_loan, 0);
+}
 
 /**
  * Calculate the value of the assets of a company.
@@ -120,9 +129,13 @@ static Money CalculateCompanyAssetValue(const Company *c)
 	Money owned_shares_value = 0;
 
 	for (const Company *co : Company::Iterate()) {
-		int shares_owned = GetAmountOwnedBy(co, c->index);
+		if (co == c) continue;
+		const uint32_t shares_owned = co->shares.Get(c->index);
 
-		if (shares_owned > 0) owned_shares_value += (CalculateCompanyValueExcludingShares(co) / 4) * shares_owned;
+		if (shares_owned > 0) {
+			const int64_t value = static_cast<int64_t>(CalculateHeldCompanyValue(co));
+			owned_shares_value += Money{MulDivShares(value, shares_owned, co->shares.Issued(), false)};
+		}
 	}
 
 	return owned_shares_value + CalculateCompanyValueExcludingShares(c);
@@ -176,6 +189,18 @@ Money CalculateCompanyValue(const Company *c, bool including_loan)
 }
 
 /**
+ * Calculate the price of a company which is bought because it is bankrupt or for sale.
+ * The shares it holds of other companies are not part of it, as they go to the stock market instead of to the buyer.
+ * Otherwise the buyer would get them for the value of vehicles and stations, and could sell them at the market price.
+ * @param c the company to get the price of.
+ * @return The price.
+ */
+Money CalculateCompanyBuyoutValue(const Company *c)
+{
+	return std::max<Money>(CalculateCompanyValueExcludingShares(c) + c->money, 1);
+}
+
+/**
  * Calculate what you have to pay to take over a company.
  *
  * This is different from bankruptcy and company value, and involves a few
@@ -193,7 +218,8 @@ Money CalculateCompanyValue(const Company *c, bool including_loan)
  */
 Money CalculateHostileTakeoverValue(const Company *c)
 {
-	Money value = CalculateCompanyAssetValue(c);
+	/* Held shares go to the stock market, so they are not paid for. */
+	Money value = CalculateCompanyValueExcludingShares(c);
 
 	value += c->current_loan;
 	/* Negative balance is basically a loan. */
@@ -364,42 +390,8 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 
 	assert(old_owner != new_owner);
 
-	{
-		uint i;
-
-		/* See if the old_owner had shares in other companies */
-		for (const Company *c : Company::Iterate()) {
-			for (i = 0; i < 4; i++) {
-				if (c->share_owners[i] == old_owner) {
-					/* Sell its shares */
-					CommandCost res = Command<Commands::SellShareInCompany>::Do({DoCommandFlag::Execute, DoCommandFlag::Bankrupt}, c->index);
-					/* Because we are in a DoCommand, we can't just execute another one and
-					 *  expect the money to be removed. We need to do it ourself! */
-					SubtractMoneyFromCompany(_current_company, res);
-				}
-			}
-		}
-
-		/* Sell all the shares that people have on this company */
-		Backup<CompanyID> cur_company2(_current_company, FILE_LINE);
-		Company *c = Company::Get(old_owner);
-		for (i = 0; i < 4; i++) {
-			if (c->share_owners[i] == INVALID_OWNER) continue;
-
-			if (c->bankrupt_value == 0 && c->share_owners[i] == new_owner) {
-				/* You are the one buying the company; so don't sell the shares back to you. */
-				c->share_owners[i] = INVALID_OWNER;
-			} else {
-				cur_company2.Change(c->share_owners[i]);
-				/* Sell the shares */
-				CommandCost res = Command<Commands::SellShareInCompany>::Do({DoCommandFlag::Execute, DoCommandFlag::Bankrupt}, old_owner);
-				/* Because we are in a DoCommand, we can't just execute another one and
-				 *  expect the money to be removed. We need to do it ourself! */
-				SubtractMoneyFromCompany(_current_company, res);
-			}
-		}
-		cur_company2.Restore();
-	}
+	/* Shares and share offers do not move money when a company disappears. */
+	RemoveCompanyFromShares(old_owner, new_owner);
 
 	/* Temporarily increase the company's money, to be sure that
 	 * removing their property doesn't fail because of lack of money.
@@ -648,6 +640,18 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 }
 
 /**
+ * Hand the property of a company which has been paid for over to its buyer.
+ * The shares it holds are not part of this: the price does not include their market value, so they go to the market.
+ * @param bought The company which was bought.
+ * @param buyer The company which paid for it.
+ */
+void ChangeOwnershipOfBoughtCompany(Owner bought, Owner buyer)
+{
+	RemoveCompanyFromShares(bought, INVALID_OWNER);
+	ChangeOwnershipOfCompanyItems(bought, buyer);
+}
+
+/**
  * Check for bankruptcy of a company. Called every three months.
  * @param c Company to check.
  */
@@ -696,7 +700,7 @@ static void CompanyCheckBankrupt(Company *c)
 		/* Offer company for sale after 6 months */
 		case 7: {
 			/* Don't consider the loan */
-			Money val = CalculateCompanyValue(c, false);
+			Money val = CalculateCompanyBuyoutValue(c);
 
 			c->bankrupt_value = val;
 			c->bankrupt_asked = CompanyMask{}.Set(c->index); // Don't ask the owner
@@ -774,6 +778,9 @@ static void CompaniesGenStatistics()
 		}
 	}
 
+	/* The monthly figures of the stock market, before those of the quarter are closed. */
+	RecordShareMonths();
+
 	/* Only run the economic statistics and update company stats every 3rd economy month (1st of quarter). */
 	if ((EconTime::CurMonth() % 3) != 0) return;
 
@@ -782,12 +789,16 @@ static void CompaniesGenStatistics()
 		std::copy_backward(c->old_economy.data(), c->old_economy.data() + MAX_HISTORY_QUARTERS - 1, c->old_economy.data() + MAX_HISTORY_QUARTERS);
 		c->old_economy[0] = c->cur_economy;
 		c->cur_economy = {};
+		c->share_seen_income = 0;
+		c->share_seen_expenses = 0;
 
 		if (c->num_valid_stat_ent != MAX_HISTORY_QUARTERS) c->num_valid_stat_ent++;
 
 		UpdateCompanyRatingAndValue(c, true);
 		if (c->block_preview != 0) c->block_preview--;
 	}
+
+	PayShareDividends();
 
 	SetWindowDirty(WindowClass::IncomeGraph, 0);
 	SetWindowDirty(WindowClass::OperatingProfitGraph, 0);
@@ -2456,6 +2467,8 @@ void CompaniesEconomyMonthlyLoop()
 {
 	CompaniesPayInterest();
 	CompaniesGenStatistics();
+	/* After the statistics, so that tender offers use the valuation of the newest quarter. */
+	SharesMonthlyLoop();
 	HandleEconomyFluctuations();
 }
 
@@ -2473,7 +2486,7 @@ static void DoAcquireCompany(Company *c, bool hostile_takeover)
 	AI::BroadcastNewEvent(new ScriptEventCompanyMerger(ci, _current_company));
 	Game::NewEvent(new ScriptEventCompanyMerger(ci, _current_company));
 
-	ChangeOwnershipOfCompanyItems(ci, _current_company);
+	ChangeOwnershipOfBoughtCompany(ci, _current_company);
 
 	PostAcquireCompany(c);
 }
@@ -2496,84 +2509,6 @@ void PostAcquireCompany(Company *c)
 	delete c;
 
 	CheckCaches(true, nullptr, CHECK_CACHE_ALL | CHECK_CACHE_EMIT_LOG);
-}
-
-/**
- * Acquire shares in an opposing company.
- * @param flags type of operation
- * @param target_company company to buy the shares from
- * @return the cost of this operation or an error
- */
-CommandCost CmdBuyShareInCompany(DoCommandFlags flags, CompanyID target_company)
-{
-	CommandCost cost(ExpensesType::Other);
-	Company *c = Company::GetIfValid(target_company);
-
-	/* Check if buying shares is allowed (protection against modified clients)
-	 * Cannot buy own shares */
-	if (c == nullptr || !_settings_game.economy.allow_shares || _current_company == target_company) return CMD_ERROR;
-
-	/* Protect new companies from hostile takeovers */
-	if (c->age_years < _settings_game.economy.min_years_for_shares) return CommandCost(STR_ERROR_PROTECTED);
-
-	/* Those lines are here for network-protection (clients can be slow) */
-	if (GetAmountOwnedBy(c, COMPANY_SPECTATOR) == 0) return cost;
-
-	if (GetAmountOwnedBy(c, COMPANY_SPECTATOR) == 1) {
-		if (!c->is_ai) return cost; //  We can not buy out a real company (temporarily). TODO: well, enable it obviously.
-
-		if (GetAmountOwnedBy(c, _current_company) == 3 && !CheckTakeoverVehicleLimit(_current_company, target_company)) return CommandCost(STR_ERROR_TOO_MANY_VEHICLES_IN_GAME);
-	}
-
-
-	cost.AddCost(CalculateCompanyValue(c) >> 2);
-	if (flags.Test(DoCommandFlag::Execute)) {
-		auto unowned_share = std::find(c->share_owners.begin(), c->share_owners.end(), INVALID_OWNER);
-		assert(unowned_share != c->share_owners.end()); // share owners is guaranteed to contain at least one INVALID_OWNER, i.e. unowned share
-		*unowned_share = _current_company;
-
-		auto current_company_owns_share = [](auto share_owner) { return share_owner == _current_company; };
-		if (std::all_of(c->share_owners.begin(), c->share_owners.end(), current_company_owns_share)) {
-			DoAcquireCompany(c, true);
-		}
-		InvalidateWindowData(WindowClass::Company, target_company);
-		CompanyAdminUpdate(c);
-	}
-	return cost;
-}
-
-/**
- * Sell shares in an opposing company.
- * @param flags type of operation
- * @param target_company company to sell the shares from
- * @return the cost of this operation or an error
- */
-CommandCost CmdSellShareInCompany(DoCommandFlags flags, CompanyID target_company)
-{
-	Company *c = Company::GetIfValid(target_company);
-
-	/* Cannot sell own shares */
-	if (c == nullptr || _current_company == target_company) return CMD_ERROR;
-
-	/* Check if selling shares is allowed (protection against modified clients).
-	 * However, we must sell shares of companies being closed down. */
-	if (!_settings_game.economy.allow_shares && !flags.Test(DoCommandFlag::Bankrupt)) return CMD_ERROR;
-
-	/* Those lines are here for network-protection (clients can be slow) */
-	if (GetAmountOwnedBy(c, _current_company) == 0) return CommandCost();
-
-	/* adjust it a little to make it less profitable to sell and buy */
-	Money cost = CalculateCompanyValue(c) >> 2;
-	cost = -(cost - (cost >> 7));
-
-	if (flags.Test(DoCommandFlag::Execute)) {
-		auto our_owner = std::find(c->share_owners.begin(), c->share_owners.end(), _current_company);
-		assert(our_owner != c->share_owners.end()); // share owners is guaranteed to contain at least one INVALID_OWNER
-		*our_owner = INVALID_OWNER;
-		InvalidateWindowData(WindowClass::Company, target_company);
-		CompanyAdminUpdate(c);
-	}
-	return CommandCost(ExpensesType::Other, cost);
 }
 
 /**

@@ -21,6 +21,7 @@
 #include "../palette_func.h"
 #include "../plans_base.h"
 #include "../scope.h"
+#include "../share_func.h"
 #include "../signs_base.h"
 #include "../tile_map.h"
 #include "../town.h"
@@ -42,6 +43,7 @@ struct SwapList {
 /** Everything which differs from the live game in an exported savegame, except for the map. */
 struct ExportState {
 	SwapList<Owner> owners;
+	SwapList<decltype(Company::share_owners)> share_owners;
 	SwapList<Colours> colours;
 	SwapList<decltype(Company::livery)> liveries;
 	SwapList<Livery> group_liveries;
@@ -50,6 +52,7 @@ struct ExportState {
 	void Swap()
 	{
 		this->owners.Swap();
+		this->share_owners.Swap();
 		this->colours.Swap();
 		this->liveries.Swap();
 		this->group_liveries.Swap();
@@ -213,6 +216,9 @@ SaveLoadResult SaveJgrppCompatible(const std::string &filename, std::span<const 
 	CollectColours(state, assignments);
 	CollectOwners(state.owners);
 	state.owners.Swap();
+	/* Holdings are rounded down to the 25% steps of JGRPP 0.74.0. */
+	for (Company *c : Company::Iterate()) state.share_owners.Add(c->share_owners, GetLegacyShareOwners(c));
+	state.share_owners.Swap();
 	_active_export = &state;
 	_sl_export_jgrpp = true;
 

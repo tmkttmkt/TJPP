@@ -29,6 +29,9 @@
 
 #include "table/strings.h"
 
+#include "share_base.h"
+#include "share_func.h"
+
 #include "safeguards.h"
 
 /**
@@ -376,19 +379,28 @@ CommandCost CmdChangeBankBalance(DoCommandFlags flags, TileIndex tile, Money del
 CommandCost CmdGiveMoney(DoCommandFlags flags, Money money, CompanyID dest_company)
 {
 	if (!_settings_game.economy.give_money) return CMD_ERROR;
+	if (!CanPayOutShareFunds(_current_company)) return CommandCost(STR_ERROR_SHARES_SUBSIDIARY_MONEY);
 
 	const Company *c = Company::Get(_current_company);
 	CommandCost amount(ExpensesType::Other, money);
 
-	/* You can only transfer funds that is in excess of your loan */
-	if (c->money - c->current_loan < amount.GetCost() || amount.GetCost() < 0) return CommandCost(STR_ERROR_INSUFFICIENT_FUNDS);
+	if (amount.GetCost() < 0) return CommandCost(STR_ERROR_INSUFFICIENT_FUNDS);
 	if (!Company::IsValidID(dest_company)) return CMD_ERROR;
+
+	/* The stock market has a part in the money of public companies, which it gets on top when the money leaves. */
+	const std::optional<Money> market = GetShareTransferPayment(_current_company, dest_company, money);
+	if (!market.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
+	CommandCost total(ExpensesType::Other, money + *market);
+
+	/* You can only transfer funds that is in excess of your loan */
+	if (c->money - c->current_loan < total.GetCost()) return CommandCost(STR_ERROR_INSUFFICIENT_FUNDS);
 
 	if (flags.Test(DoCommandFlag::Execute)) {
 		/* Add money to company */
 		SubtractMoneyFromCompany(dest_company, CommandCost(ExpensesType::Other, -amount.GetCost()));
+		_share_state.market_cash += *market;
 	}
 
 	/* Subtract money from local-company */
-	return amount;
+	return total;
 }

@@ -95,6 +95,7 @@ enum class NewsFlag : uint8_t {
 	NoTransparency, ///< News item disables transparency in the viewport.
 	Shaded, ///< News item uses shaded colours.
 	VehicleParam0, ///< String param 0 contains a vehicle ID. (special autoreplace behaviour)
+	ShareOffers, ///< Clicking the news item opens the list of share offers.
 };
 
 /** Bitset of \c NewsFlag elements. */

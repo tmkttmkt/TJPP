@@ -65,6 +65,7 @@
 #include "screenshot_gui.h"
 #include "league_gui.h"
 #include "league_base.h"
+#include "share_gui.h"
 #include "object.h"
 #include "newgrf_object.h"
 #include "newgrf_roadstop.h"
@@ -710,6 +711,7 @@ static const int GRMN_CARGO_PAYMENT_RATES = -6;       ///< Show cargo payment ra
 static const int LTMN_PERFORMANCE_LEAGUE = -7;        ///< Show default league table
 static const int LTMN_PERFORMANCE_RATING = -8;        ///< Show detailed performance rating
 static const int LTMN_HIGHSCORE          = -9;        ///< Show highscrore table
+static const int LTMN_SHARE_MARKET       = -10;       ///< Show the stock market
 
 static void AddDropDownLeagueTableOptions(DropDownList &list)
 {
@@ -724,6 +726,7 @@ static void AddDropDownLeagueTableOptions(DropDownList &list)
 			list.push_back(MakeDropDownListStringItem(STR_GRAPH_MENU_HIGHSCORE, LTMN_HIGHSCORE));
 		}
 	}
+	if (_settings_game.economy.allow_shares) list.push_back(MakeDropDownListStringItem(STR_GRAPH_MENU_SHARE_MARKET, LTMN_SHARE_MARKET));
 }
 
 static CallBackFunction ToolbarGraphsClick(Window *w)
@@ -774,6 +777,7 @@ static CallBackFunction MenuClickGraphsOrLeague(int index)
 		case LTMN_PERFORMANCE_LEAGUE: ShowPerformanceLeagueTable(); break;
 		case LTMN_PERFORMANCE_RATING: ShowPerformanceRatingDetail(); break;
 		case LTMN_HIGHSCORE: ShowHighscoreTable(); break;
+		case LTMN_SHARE_MARKET: ShowShareMarket(); break;
 		default: {
 			if (LeagueTable::IsValidID(index)) {
 				ShowScriptLeagueTable((LeagueTableID)index);

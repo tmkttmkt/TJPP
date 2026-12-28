@@ -443,6 +443,61 @@ public:
 	void LoadCheck(CompanyProperties *cprops) const override { this->Load(cprops); }
 };
 
+struct CompanyShareHoldingsStructHandler final : public TypedSaveLoadStructHandler<CompanyShareHoldingsStructHandler, CompanyProperties> {
+	NamedSaveLoadTable GetDescription() const override
+	{
+		static const NamedSaveLoad description[] = {
+			NSLT("holder", SLE_VAR(ShareHolding, holder, SLE_UINT8)),
+			/* 16 bits while every company had 10,000 shares. */
+			NSLT("shares", SLE_CONDVAR_X(ShareHolding, shares, SLE_FILE_U16 | SLE_VAR_U32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 1, 1))),
+			NSLT("shares", SLE_CONDVAR_X(ShareHolding, shares, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+		};
+		return description;
+	}
+
+	void Save(CompanyProperties *cprops) const override
+	{
+		std::vector<ShareHolding> holdings = cprops->shares.Holdings();
+		SlSetStructListLength(holdings.size());
+		for (ShareHolding &h : holdings) SlObjectSaveFiltered(&h, this->GetLoadDescription());
+	}
+
+	void Load(CompanyProperties *cprops) const override
+	{
+		std::vector<ShareHolding> holdings(SlGetStructListLength(MAX_COMPANIES + 1), ShareHolding{CompanyID::Invalid(), 0});
+		for (ShareHolding &h : holdings) SlObjectLoadFiltered(&h, this->GetLoadDescription());
+		cprops->shares.Assign(std::move(holdings));
+	}
+
+	void LoadCheck(CompanyProperties *cprops) const override { this->Load(cprops); }
+};
+
+struct CompanyShareHistoryStructHandler final : public TypedSaveLoadStructHandler<CompanyShareHistoryStructHandler, CompanyProperties> {
+	NamedSaveLoadTable GetDescription() const override
+	{
+		static const NamedSaveLoad description[] = {
+			NSLT("income",   SLE_VAR(ShareMonth, income,   SLE_INT64)),
+			NSLT("expenses", SLE_VAR(ShareMonth, expenses, SLE_INT64)),
+			NSLT("base",     SLE_VAR(ShareMonth, base,     SLE_INT64)),
+		};
+		return description;
+	}
+
+	void Save(CompanyProperties *cprops) const override
+	{
+		SlSetStructListLength(cprops->share_history.size());
+		for (ShareMonth &month : cprops->share_history) SlObjectSaveFiltered(&month, this->GetLoadDescription());
+	}
+
+	void Load(CompanyProperties *cprops) const override
+	{
+		cprops->share_history.assign(SlGetStructListLength(SHARE_HISTORY_MONTHS), {});
+		for (ShareMonth &month : cprops->share_history) SlObjectLoadFiltered(&month, this->GetLoadDescription());
+	}
+
+	void LoadCheck(CompanyProperties *cprops) const override { this->Load(cprops); }
+};
+
 /* Save/load of companies */
 static const NamedSaveLoad _company_desc[] = {
 	NSL("name_2",                           SLE_VAR(CompanyProperties, name_2,                SLE_UINT32)),
@@ -483,6 +538,17 @@ static const NamedSaveLoad _company_desc[] = {
 	NSL("age_years",                  SLE_CONDVAR_X(CompanyProperties, age_years,             SLE_INT32,        SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_VARIABLE_DAY_LENGTH, 6))),
 
 	NSL("share_owners",                     SLE_ARR(CompanyProperties, share_owners,          SLE_UINT8, 4)),
+	NSLT_STRUCTLIST<CompanyShareHoldingsStructHandler>("share_holdings", SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES)),
+	NSL("shares_public",                  SLE_CONDVAR_X(CompanyProperties, shares_public,   SLE_BOOL,   SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES))),
+	NSL("dividend_rate",                  SLE_CONDVAR_X(CompanyProperties, dividend_rate,   SLE_UINT8,  SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES))),
+	NSL("dividend_paid",                  SLE_CONDVAR_X(CompanyProperties, dividend_paid, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_mood",                     SLE_CONDVAR_X(CompanyProperties, share_mood, SLE_INT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_bubble",                   SLE_CONDVAR_X(CompanyProperties, share_bubble, SLE_INT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_seen_income",              SLE_CONDVAR_X(CompanyProperties, share_seen_income, SLE_INT64, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_seen_expenses",            SLE_CONDVAR_X(CompanyProperties, share_seen_expenses, SLE_INT64, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_issue_approved",           SLE_CONDVAR_X(CompanyProperties, share_issue_approved, SLE_UINT32, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSL("share_issue_approver",           SLE_CONDVAR_X(CompanyProperties, share_issue_approver, SLE_UINT8, SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2))),
+	NSLT_STRUCTLIST<CompanyShareHistoryStructHandler>("share_history", SL_MIN_VERSION, SL_MAX_VERSION, SlXvFeatureTest(XSLFTO_AND, XSLFI_SHARES, 2)),
 
 	NSL("",                                 SLE_VAR(CompanyProperties, num_valid_stat_ent,    SLE_UINT8)), // Not required in table format
 

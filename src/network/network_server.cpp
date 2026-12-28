@@ -17,6 +17,7 @@
 #include "network_base.h"
 #include "../console_func.h"
 #include "../company_base.h"
+#include "../share_func.h"
 #include "../company_cmd.h"
 #include "../command_func.h"
 #include "../sl/saveload_common_error.h"
@@ -1045,6 +1046,12 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientJoin(Packet &p)
 	return this->SendAuthRequest();
 }
 
+/** Get the company a client belongs to by its own right. */
+static CompanyID GetClientShareHome(const NetworkClientInfo *ci)
+{
+	return Company::IsValidID(ci->share_home) ? ci->share_home : ci->client_playas;
+}
+
 NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientIdentify(Packet &p)
 {
 	if (this->status != ClientStatus::Identify) return this->SendError(NetworkErrorCode::NotExpected);
@@ -1325,6 +1332,13 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientCommand(Packet &p
 	if (cmd == Commands::CompanyControl) {
 		cca = static_cast<const CmdPayload<Commands::CompanyControl> &>(*cp.command_container.payload).cca;
 	}
+	/* Commands which were under way when the client lost access to a subsidiary are dropped. */
+	if (ci->client_playas == cp.company) {
+		ci->share_dropped = CompanyID::Invalid();
+	} else if (ci->share_dropped != CompanyID::Invalid() && ci->share_dropped == cp.company) {
+		return NetworkRecvStatus::Okay;
+	}
+
 	if (!(cmd == Commands::CompanyControl && cca == CompanyCtrlAction::New && ci->client_playas == COMPANY_NEW_COMPANY) && ci->client_playas != cp.company &&
 			!(GetCommandFlags(cmd).Any({CommandFlag::Server, CommandFlag::ServerNS}) && this->settings_authed)) {
 		IConsolePrint(CC_ERROR, "WARNING: client {} (IP: {}) tried to execute a command as company {}, kicking...",
@@ -1342,6 +1356,17 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientCommand(Packet &p
 			NetworkServerSendChat(NetworkAction::ServerMessage, NetworkChatDestinationType::Client, to_underlying(ci->client_id), "cannot create new company, server full", ClientID::Server);
 			return NetworkRecvStatus::Okay;
 		}
+	}
+
+	const char *refusal = nullptr;
+	if (Company::IsValidID(cp.company) && IsShareCommandRefused(cmd, GetClientShareHome(ci), cp.company)) {
+		refusal = "your company does not hold enough of the shares for this";
+	} else if (cmd == Commands::ShareFoundSubsidiary && Company::GetNumItems() >= _settings_client.network.max_companies) {
+		refusal = "cannot create new company, server full";
+	}
+	if (refusal != nullptr) {
+		NetworkServerSendChat(NetworkAction::ServerMessage, NetworkChatDestinationType::Client, to_underlying(ci->client_id), refusal, ClientID::Server);
+		return NetworkRecvStatus::Okay;
 	}
 
 	// Handling of Commands::CompanyAddAllowList would go here
@@ -1737,6 +1762,9 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientSetPassword(Packe
 	std::string password = p.Recv_string(NETWORK_PASSWORD_LENGTH);
 	const NetworkClientInfo *ci = this->GetInfo();
 
+	/* A guest from a parent company must not lock out the other owners. */
+	if (IsRestrictedShareGuest(GetClientShareHome(ci), ci->client_playas)) return NetworkRecvStatus::Okay;
+
 	NetworkServerSetCompanyPassword(ci->client_playas, password);
 	return NetworkRecvStatus::Okay;
 }
@@ -1826,7 +1854,10 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMove(Packet &p)
 
 	/* Check if we require a password for this company */
 	// Key access: !Company::Get(company_id)->allow_list.Contains(this->peer_public_key)
-	if (company_id != COMPANY_SPECTATOR && !_network_company_states[company_id].password.empty()) {
+	/* Players of a parent company may join the companies below it without their password. */
+	const NetworkClientInfo *ci = NetworkClientInfo::GetByClientID(this->client_id);
+	const CompanyID home = GetClientShareHome(ci);
+	if (company_id != COMPANY_SPECTATOR && !IsInShareGroup(home, company_id) && !_network_company_states[company_id].password.empty()) {
 		/* we need a password from the client - should be in this packet */
 		std::string password = p.Recv_string(NETWORK_PASSWORD_LENGTH);
 
@@ -1952,6 +1983,8 @@ static void NetworkAutoCleanCompanies()
 	/* Detect the active companies */
 	for (const NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
 		if (Company::IsValidID(ci->client_playas)) has_clients.Set(ci->client_playas);
+		/* A parent company whose players are in a subsidiary is not abandoned. */
+		if (ci->share_access && Company::IsValidID(ci->share_home)) has_clients.Set(ci->share_home);
 	}
 
 	if (!_network_dedicated) {
@@ -1970,6 +2003,12 @@ static void NetworkAutoCleanCompanies()
 	for (Company *c : Company::Iterate()) {
 		/* Skip the non-active once */
 		if (c->is_ai) continue;
+
+		/* A subsidiary belongs to its parent company, also while nobody plays it. */
+		if (_settings_game.economy.allow_shares && GetParentCompany(c->index) != CompanyID::Invalid()) {
+			c->months_empty = 0;
+			continue;
+		}
 
 		if (!has_clients.Test(c->index)) {
 			/* The company is empty for one month more */
@@ -2099,6 +2138,23 @@ static void NetworkHandleCommandQueue(NetworkClientSocket *cs)
  */
 void NetworkServer_Tick(bool send_frame)
 {
+	/* Return players who entered a subsidiary which their company no longer controls. */
+	for (NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
+		if (ci->share_evict) {
+			ci->share_evict = false;
+			ci->share_access = false;
+			ci->share_dropped = ci->client_playas;
+			NetworkServerDoMove(ci->client_id, COMPANY_SPECTATOR);
+			/* The move notes the company which is left as the home, which is what the player lost. */
+			ci->share_home = CompanyID::Invalid();
+			continue;
+		}
+		if (!ci->share_access || IsInShareGroup(ci->share_home, ci->client_playas)) continue;
+		ci->share_access = false;
+		ci->share_dropped = ci->client_playas;
+		NetworkServerDoMove(ci->client_id, Company::IsValidID(ci->share_home) ? ci->share_home : COMPANY_SPECTATOR);
+	}
+
 #ifndef ENABLE_NETWORK_SYNC_EVERY_FRAME
 	bool send_sync = false;
 #endif
@@ -2393,6 +2449,51 @@ void NetworkServerUpdateCompanyPassworded(CompanyID company_id, bool passworded)
 }
 
 /**
+ * No client belongs to a company anymore.
+ * @param company The company.
+ */
+void NetworkServerForgetShareHome(CompanyID company)
+{
+	for (NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
+		if (ci->share_home == company) {
+			ci->share_home = CompanyID::Invalid();
+			ci->share_access = false;
+		}
+		if (ci->share_dropped == company) ci->share_dropped = CompanyID::Invalid();
+	}
+}
+
+/**
+ * Remove the players who belong to a company. Those playing it, or a company below it, are moved to the spectators on
+ * the next tick, as this is called while a command is executed. The password is replaced by one nobody knows, the
+ * players of the parent companies need none.
+ * @param company The company.
+ */
+void NetworkServerEvictShareHome(CompanyID company)
+{
+	for (NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
+		if (GetClientShareHome(ci) != company) continue;
+		ci->share_home = CompanyID::Invalid();
+		ci->share_access = false;
+		if (IsInShareGroup(company, ci->client_playas)) ci->share_evict = true;
+	}
+
+	/* Also without anyone to remove, as players who have left know the old password. */
+	NetworkServerSetCompanyPassword(company, fmt::format("{:08x}{:08x}{:08x}{:08x}", InteractiveRandom(), InteractiveRandom(), InteractiveRandom(), InteractiveRandom()), false);
+}
+
+/**
+ * Give a new company the password of another one.
+ * @param from Company with the password, or without one.
+ * @param to The new company.
+ */
+void NetworkServerInheritCompanyPassword(CompanyID from, CompanyID to)
+{
+	const std::string password = _network_company_states[from].password;
+	if (!password.empty()) NetworkServerSetCompanyPassword(to, password, true);
+}
+
+/**
  * Handle the tid-bits of moving a client from one company to another.
  * @param client_id id of the client we want to move.
  * @param company_id id of the company we want to move the client to.
@@ -2407,6 +2508,13 @@ void NetworkServerDoMove(ClientID client_id, CompanyID company_id)
 
 	/* No need to waste network resources if the client is in the company already! */
 	if (ci->client_playas == company_id) return;
+
+	const CompanyID old_company = ci->client_playas;
+	if (!Company::IsValidID(ci->share_home)) ci->share_home = Company::IsValidID(old_company) ? old_company : CompanyID::Invalid();
+	/* Moves inside a corporate group are not announced. */
+	const bool group_move = IsInShareGroup(ci->share_home, old_company) && IsInShareGroup(ci->share_home, company_id);
+	if (Company::IsValidID(company_id) && !IsInShareGroup(ci->share_home, company_id)) ci->share_home = company_id;
+	ci->share_access = company_id != COMPANY_SPECTATOR && company_id != ci->share_home;
 
 	ci->client_playas = company_id;
 
@@ -2427,8 +2535,10 @@ void NetworkServerDoMove(ClientID client_id, CompanyID company_id)
 		NetworkServerSendChat(NetworkAction::CompanySpectator, NetworkChatDestinationType::Broadcast, 0, "", client_id);
 	} else {
 		/* The client has joined another company. */
+		if (!group_move) {
 		std::string company_name = GetString(STR_COMPANY_NAME, company_id);
 		NetworkServerSendChat(NetworkAction::CompanyJoin, NetworkChatDestinationType::Broadcast, 0, company_name, client_id);
+		}
 		Company::Get(company_id)->months_empty = 0; // Reset upon joining as client might not remain the whole month.
 	}
 
@@ -2599,6 +2709,8 @@ void NetworkServerNewCompany(const Company *c, NetworkClientInfo *ci)
 	if (ci != nullptr) {
 		/* ci is nullptr when replaying, or for AIs. In neither case there is a client. */
 		ci->client_playas = c->index;
+		ci->share_home = c->index;
+		ci->share_access = false;
 		NetworkUpdateClientInfo(ci->client_id);
 		// Commands::CompanyAddAllowList would go here
 		NetworkSendCommand<Commands::RenamePresident>({}, CmdPayload<Commands::RenamePresident>::Make(ci->client_name), (StringID)0, CommandCallback::None, 0, c->index);

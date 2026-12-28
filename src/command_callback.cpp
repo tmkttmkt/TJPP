@@ -16,6 +16,7 @@
 #include "order_cmd.h"
 #include "rail_cmd.h"
 #include "road_cmd.h"
+#include "share_cmd.h"
 #include "station_cmd.h"
 #include "tbtr_template_vehicle_cmd.h"
 #include "timetable_cmd.h"
@@ -170,6 +171,7 @@ DEF_CB_RES_TUPLE(AdjustSchDispatch, Commands::SchDispatchAdjust)
 DEF_CB_RES_TUPLE(AdjustSchDispatchSlot, Commands::SchDispatchAdjustSlot)
 DEF_CB_RES(CreateTraceRestrictSlot)
 DEF_CB_RES(CreateTraceRestrictCounter)
+DEF_CB_GENERAL(ShareConsole)
 
 template <size_t... i>
 inline constexpr auto MakeCommandCallbackTable(std::index_sequence<i...>) noexcept {

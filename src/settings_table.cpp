@@ -36,6 +36,7 @@
 #include "settings_internal.h"
 #include "settings_func.h"
 #include "settings_table.h"
+#include "share_gui.h"
 #include "ship.h"
 #include "smallmap_gui.h"
 #include "spritecache.h"
@@ -842,6 +843,16 @@ static void InvalidateCompanyWindow(int32_t new_value)
 {
 	InvalidateWindowClassesData(WindowClass::Company);
 	InvalidateWindowClassesData(WindowClass::GameOptions);
+}
+
+/**
+ * Share trading was switched on or off: hide the share windows and their buttons when it is off.
+ * @param new_value New value of the setting.
+ */
+static void AllowSharesChanged(int32_t new_value)
+{
+	if (new_value == 0) CloseShareWindows();
+	InvalidateCompanyWindow(new_value);
 }
 
 static void EnableSingleVehSharedOrderGuiChanged(int32_t new_value)

@@ -36,6 +36,7 @@
 #include "zoom_func.h"
 #include "news_cmd.h"
 #include "news_func.h"
+#include "share_gui.h"
 
 #include "widgets/news_widget.h"
 
@@ -598,7 +599,9 @@ struct NewsWindow : Window {
 				}
 				break;
 			default:
-				if (std::holds_alternative<VehicleID>(ni->ref1)) {
+				if (this->ni->flags.Test(NewsFlag::ShareOffers)) {
+					ShowShareOffers();
+				} else if (std::holds_alternative<VehicleID>(ni->ref1)) {
 					const Vehicle *v = Vehicle::Get(std::get<VehicleID>(this->ni->ref1))->GetMovingFront();
 					ScrollMainWindowTo(v->x_pos, v->y_pos, v->z_pos);
 				} else {

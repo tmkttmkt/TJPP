@@ -8,6 +8,7 @@
 /** @file afterload.cpp Code updating data after game load. */
 
 #include "../stdafx.h"
+#include "../share_func.h"
 #include "../void_map.h"
 #include "../signs_base.h"
 #include "../depot_base.h"
@@ -2310,6 +2311,15 @@ bool AfterLoadGame()
 			}
 		}
 	}
+
+	if (SlXvIsFeatureMissing(XSLFI_SHARES)) {
+		ConvertLegacyShares();
+	} else {
+		AfterLoadShares();
+	}
+	/* Version 2 added the monthly figures and the paid dividend rate. */
+	if (SlXvIsFeatureMissing(XSLFI_SHARES, 2)) MigrateShareMarket();
+	SeedShareMarket();
 
 	/* The water class was moved/unified. */
 	if (IsSavegameVersionBefore(SLV_146)) {

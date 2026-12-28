@@ -596,8 +596,6 @@ enum class Commands : uint8_t {
 
 	Pause,                                  ///< pause the game
 
-	BuyShareInCompany,                      ///< buy a share from a company
-	SellShareInCompany,                     ///< sell a share from a company
 	BuyCompany,                             ///< buy a company which is bankrupt
 	DeclineBuyCompany,                      ///< decline to buy a company which is bankrupt
 
@@ -773,6 +771,21 @@ enum class Commands : uint8_t {
 	DesyncCheck,                            ///< Force desync checks to be run
 
 	SetCompanyRGBColour,                    ///< Set an optional 24-bit company colour.
+
+	ShareOfferCreate,                       ///< offer company shares to another company
+	ShareOfferRespond,                      ///< accept, reject, cancel or approve a share offer
+	SharePublish,                           ///< make a company public by selling own shares on the stock market
+	ShareMarketTrade,                       ///< buy shares from or sell shares to the stock market
+	ShareTenderCreate,                      ///< offer a fixed price to all holders of a company
+	ShareTenderRespond,                     ///< accept or withdraw a tender offer
+	ShareSetDividend,                       ///< set the percentage of the profit paid to shareholders
+	ShareFoundSubsidiary,                   ///< found a new company which is wholly owned
+	ShareEvict,                             ///< remove the players of a wholly owned subsidiary
+	ShareIssue,                             ///< issue new shares to the stock market
+	ShareIssueApprove,                      ///< allow a subsidiary to issue new shares
+	ShareMoneyRequest,                      ///< ask the shareholders to agree to a money transfer
+	ShareMoneyRequestAsParent,              ///< as ShareMoneyRequest, with the agreement of the parent company
+	ShareMoneyApprove,                      ///< agree to a money transfer as shareholder
 	End,                                    ///< Must ALWAYS be on the end of this list!! (period)
 };
 
@@ -864,6 +877,9 @@ enum class CommandCallback : uint8_t {
 	/* tracerestrict_gui.cpp */
 	CreateTraceRestrictSlot,
 	CreateTraceRestrictCounter,
+
+	/* share_console.cpp */
+	ShareConsole,
 
 	End, ///< Must ALWAYS be on the end of this list
 };

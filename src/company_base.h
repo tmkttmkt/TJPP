@@ -16,6 +16,7 @@
 #include "tile_type.h"
 #include "settings_type.h"
 #include "group.h"
+#include "share_type.h"
 #include <array>
 #include <numeric>
 #include <string>
@@ -110,7 +111,19 @@ struct CompanyProperties {
 	TileIndex location_of_HQ = INVALID_TILE; ///< Northern tile of HQ; #INVALID_TILE when there is none.
 	TileIndex last_build_coordinate{};       ///< Coordinate of the last build thing by this company.
 
-	std::array<Owner, MAX_COMPANY_SHARE_OWNERS> share_owners; ///< Owners of the shares of the company. #INVALID_OWNER if nobody has bought them yet.
+	std::array<Owner, MAX_COMPANY_SHARE_OWNERS> share_owners; ///< 25% slots of the old share system. Only filled while loading or exporting savegames.
+
+	ShareRegister shares{};                  ///< Who holds the shares of the company.
+	bool shares_public = false;              ///< Whether the shares are traded on the stock market.
+	uint8_t dividend_rate = 0;               ///< Target percentage of the quarterly profit paid to the other shareholders.
+	uint32_t dividend_paid = 0;              ///< Percentage actually paid, in units of 1 / #SHARE_DIVIDEND_UNITS percent. Follows \a dividend_rate slowly.
+	int32_t share_mood = 0;                  ///< Speculation in the shares of this company, in thousandths around 0.
+	int32_t share_bubble = 0;                ///< Additional price of a bubble, in thousandths.
+	std::vector<ShareMonth> share_history{}; ///< Figures of the last #SHARE_HISTORY_MONTHS months, the newest one first.
+	Money share_seen_income = 0;             ///< Part of the income of the current quarter which is in \a share_history.
+	Money share_seen_expenses = 0;           ///< Part of the expenses of the current quarter which is in \a share_history.
+	uint32_t share_issue_approved = 0;       ///< New shares the parent company allows to issue.
+	CompanyID share_issue_approver = CompanyID::Invalid(); ///< Parent company which gave \a share_issue_approved.
 
 	CalTime::Year inaugurated_year{};        ///< Year of starting the company.
 	int32_t display_inaugurated_period = 0;  ///< Wallclock display period of starting the company.
@@ -223,6 +236,7 @@ struct Company : CompanyPool::PoolItem<&_company_pool>, CompanyProperties {
 };
 
 Money CalculateCompanyValue(const Company *c, bool including_loan = true);
+Money CalculateCompanyBuyoutValue(const Company *c);
 Money CalculateCompanyValueExcludingShares(const Company *c, bool including_loan = true);
 Money CalculateHostileTakeoverValue(const Company *c);
 

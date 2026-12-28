@@ -849,6 +849,24 @@ enum class WindowClass : uint16_t {
 	 */
 	ModifierKeyToggle,
 
+	/**
+	 * Shares of one company; %Window numbers:
+	 *   - #CompanyID = #CompanySharesWidgets
+	 */
+	CompanyShares,
+
+	/**
+	 * Stock market with all companies; %Window numbers:
+	 *   - 0 = #ShareMarketWidgets
+	 */
+	ShareMarket,
+
+	/**
+	 * Open share offers and tender offers; %Window numbers:
+	 *   - 0 = #ShareOffersWidgets
+	 */
+	ShareOffers,
+
 	End,              ///< End sentinel.
 	Invalid = 0xFFFF, ///< Invalid window.
 };

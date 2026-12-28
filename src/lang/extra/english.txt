@@ -2458,7 +2458,10 @@ STR_ERROR_CAN_T_EXCHANGE_WAYPOINT_NAMES                         :{WHITE}Can't ex
 STR_RAIL_TOOLBAR_TOOLTIP_CONVERT_RAIL_EXTRA                     :{STRING}{}{BLACK}Ctrl+Click to convert track pieces instead of whole tiles.
 
 STR_CONFIG_SETTING_ALLOW_SHARES                                 :Allow buying shares from other companies: {STRING2}
-STR_CONFIG_SETTING_ALLOW_SHARES_HELPTEXT                        :When enabled, allow buying and selling of company shares. Shares will only be available for companies reaching a certain age
+STR_CONFIG_SETTING_ALLOW_SHARES_HELPTEXT                        :When enabled, companies can trade shares with each other and on the stock market, from the share windows or with the console command 'share'. A company can only go public after reaching a certain age
+
+STR_CONFIG_SETTING_SHARE_SPECULATION                            :Speculation in share prices: {STRING2}
+STR_CONFIG_SETTING_SHARE_SPECULATION_HELPTEXT                   :When enabled, the share price of each company also moves at random, with rare bubbles and crashes. The mood of the whole market and recessions affect prices either way
 
 STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES                         :Minimum company age to trade shares: {STRING2}
 STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES_HELPTEXT                :Set the minimum age of a company for others to be able to buy and sell shares from them.
@@ -2467,6 +2470,170 @@ STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES_VALUE                   :{COMMA} year{P 
 STR_CONFIG_SETTING_MIN_YEARS_FOR_SHARES_NO_MIN                  :No minimum
 
 STR_COMPANY_VIEW_SHARES_OWNED_BY                                :{WHITE}({COMMA}% owned by {COMPANY})
+STR_COMPANY_VIEW_SHARES_ON_MARKET                               :{WHITE}({COMMA}% on the stock market)
+STR_COMPANY_VIEW_SHARES_BUTTON                                  :{BLACK}Shares
+STR_COMPANY_VIEW_SHARES_TOOLTIP                                 :{BLACK}Show who holds the shares of this company and trade them
+
+STR_SHARES_CAPTION                                              :{WHITE}Shares of {COMPANY} {COMPANY_NUM}
+STR_SHARES_STATE_PUBLIC                                         :{BLACK}Public company. Dividend target: {WHITE}{COMMA}%{BLACK}, paid: {WHITE}{DECIMAL}%
+STR_SHARES_STATE_PRIVATE                                        :{BLACK}Private company. Dividend target: {WHITE}{COMMA}%{BLACK}, paid: {WHITE}{DECIMAL}%
+STR_SHARES_PARENT                                               :{BLACK}Parent company: {WHITE}{COMPANY}
+STR_SHARES_PARENT_NONE                                          :{BLACK}Parent company: {WHITE}none
+STR_SHARES_PRICE                                                :{BLACK}Price of 100 shares: {WHITE}{CURRENCY_LONG}{BLACK}  Shares on the market: {WHITE}{COMMA}{BLACK} of {WHITE}{COMMA}
+STR_SHARES_MARKET_BUY_PRICE                                     :{BLACK}Buying {COMMA} shares from the market costs {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_BUY_NONE                                      :{BLACK}The market has no shares to sell
+STR_SHARES_MARKET_SELL_PRICE                                    :{BLACK}Selling {COMMA} shares to the market pays {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_SELL_NONE                                     :{BLACK}The market holds all shares already
+STR_SHARES_PRIVATISATION_PRICE                                  :{BLACK}Lowest price per share to take it private: {WHITE}{CURRENCY_LONG}
+STR_SHARES_MARKET_CASH                                          :{BLACK}Money of the stock market: {WHITE}{CURRENCY_LONG}
+STR_SHARES_OWN                                                  :{BLACK}Your company holds {WHITE}{COMMA}{BLACK} shares and can pay {WHITE}{CURRENCY_LONG}{BLACK} without borrowed money
+STR_SHARES_NOTE_SPECTATOR                                       :{GOLD}Spectators cannot trade.
+STR_SHARES_NOTE_NO_DIRECT_TRADE                                 :{GOLD}Giving money is disabled: companies cannot trade with each other.
+STR_SHARES_NOTE_AGE                                             :{GOLD}Going public needs a company age of {COMMA} year{P "" s} (now {COMMA}).
+STR_SHARES_NOTE_PRIVATE_MARKET                                  :{GOLD}Only the company itself can buy the shares on the market back.
+STR_SHARES_HOLDERS                                              :{BLACK}Holders ({COMMA})
+STR_SHARES_HOLDER_COMPANY                                       :{WHITE}{COMPANY} {COMPANY_NUM}
+STR_SHARES_HOLDER_MARKET                                        :{WHITE}Stock market
+STR_SHARES_HOLDER_AMOUNT                                        :{WHITE}{COMMA} shares ({DECIMAL}%)
+STR_SHARES_DROPDOWN_COMPANY                                     :{COMPANY} {COMPANY_NUM}
+
+STR_SHARES_BUY_BUTTON                                           :{BLACK}Buy from market
+STR_SHARES_BUY_TOOLTIP                                          :{BLACK}Buy shares from the stock market
+STR_SHARES_SELL_BUTTON                                          :{BLACK}Sell to market
+STR_SHARES_SELL_TOOLTIP                                         :{BLACK}Sell shares your company holds to the stock market
+STR_SHARES_PUBLISH_BUTTON                                       :{BLACK}Go public
+STR_SHARES_PUBLISH_TOOLTIP                                      :{BLACK}Start trading on the stock market by selling own shares to it
+STR_SHARES_TENDER_BUTTON                                        :{BLACK}Tender offer
+STR_SHARES_TENDER_TOOLTIP                                       :{BLACK}Offer all holders a fixed price per share for three months
+STR_SHARES_TENDER_PRIVATE_BUTTON                                :{BLACK}Take private
+STR_SHARES_TENDER_PRIVATE_TOOLTIP                               :{BLACK}Tender offer which buys out all other holders and ends public trading once two thirds of the shares are reached. Shares the company holds itself stay with it
+STR_SHARES_OFFER_BUTTON                                         :{BLACK}Offer to company
+STR_SHARES_OFFER_TOOLTIP                                        :{BLACK}Offer shares your company holds to another company for a price of your choice
+STR_SHARES_DIVIDEND_BUTTON                                      :{BLACK}Dividend
+STR_SHARES_DIVIDEND_TOOLTIP                                     :{BLACK}Set the target part of the quarterly profit paid to the other shareholders. The paid rate moves towards it by 2% of the difference each month
+STR_SHARES_MARKET_BUTTON                                        :{BLACK}Stock market
+STR_SHARES_MARKET_TOOLTIP                                       :{BLACK}Show the share prices of all companies
+
+STR_GRAPH_MENU_SHARE_MARKET                                     :Stock market
+STR_SHARES_MARKET_CAPTION                                       :{WHITE}Stock market
+STR_SHARES_MARKET_INFLOW                                        :{BLACK}Money flowing into the market each month: {WHITE}{CURRENCY_LONG}
+STR_SHARES_COLUMN_COMPANY                                       :{BLACK}Company
+STR_SHARES_COLUMN_PRICE                                         :{BLACK}Price of 100 shares
+STR_SHARES_COLUMN_FLOAT                                         :{BLACK}On the market / issued
+STR_SHARES_COLUMN_STATE                                         :{BLACK}State
+STR_SHARES_ROW_PRICE                                            :{WHITE}{CURRENCY_LONG}
+STR_SHARES_ROW_FLOAT                                            :{WHITE}{COMMA} / {COMMA}
+STR_SHARES_ROW_PUBLIC                                           :{WHITE}Public
+STR_SHARES_ROW_PRIVATE                                          :{WHITE}Private
+STR_SHARES_MARKET_LIST_TOOLTIP                                  :{BLACK}Click a company to show its shares
+
+STR_SHARES_OFFERS_BUTTON                                        :{BLACK}Offers
+STR_SHARES_OFFERS_TOOLTIP                                       :{BLACK}Show and answer the open share offers and tender offers
+STR_SHARES_OFFERS_CAPTION                                       :{WHITE}Share offers, tender offers and money requests
+STR_SHARES_OFFERS_NONE                                          :{BLACK}There are no open offers.
+STR_SHARES_OFFERS_LIST_TOOLTIP                                  :{BLACK}Click an offer to select it
+STR_SHARES_OFFER_LINE                                           :{WHITE}Offer {NUM}: {RAW_STRING} offers {COMMA} shares of {RAW_STRING} to {RAW_STRING}
+STR_SHARES_OFFER_DETAIL                                         :{SILVER}For {CURRENCY_LONG} in total
+STR_SHARES_OFFER_DETAIL_WAITING                                 :{SILVER}For {CURRENCY_LONG} in total. Waiting for approval of the issuing company
+STR_SHARES_OFFER_DETAIL_APPROVED                                :{SILVER}For {CURRENCY_LONG} in total. Approved by the issuing company
+STR_SHARES_TENDER_LINE                                          :{WHITE}Tender offer {NUM}: {RAW_STRING} buys shares of {RAW_STRING}
+STR_SHARES_TENDER_DETAIL                                        :{SILVER}{CURRENCY_LONG} per share, {COMMA} month{P "" s} left
+STR_SHARES_TENDER_DETAIL_PRIVATE                                :{SILVER}{CURRENCY_LONG} per share, {COMMA} month{P "" s} left, to take the company private
+STR_SHARES_SELECT_HINT                                          :{BLACK}Select an offer in the list.
+STR_SHARES_SELECTED_OK                                          :{BLACK}Choose what to do with the selected offer.
+STR_SHARES_CANNOT_ACCEPT                                        :{BLACK}You cannot accept {STRING}
+STR_SHARES_CANNOT_SELL                                          :{BLACK}You cannot sell to it {STRING}
+STR_SHARES_ACCEPT_BUTTON                                        :{BLACK}Accept
+STR_SHARES_ACCEPT_TOOLTIP                                       :{BLACK}Pay the price and receive the shares
+STR_SHARES_REJECT_BUTTON                                        :{BLACK}Reject
+STR_SHARES_REJECT_TOOLTIP                                       :{BLACK}Refuse the offer
+STR_SHARES_APPROVE_BUTTON                                       :{BLACK}Approve
+STR_SHARES_APPROVE_TOOLTIP                                      :{BLACK}Agree as issuing company that the shares change hands
+STR_SHARES_TENDER_ACCEPT_BUTTON                                 :{BLACK}Sell to tender
+STR_SHARES_TENDER_ACCEPT_TOOLTIP                                :{BLACK}Sell your shares to the tender offer
+STR_SHARES_WITHDRAW_BUTTON                                      :{BLACK}Withdraw
+STR_SHARES_WITHDRAW_TOOLTIP                                     :{BLACK}End your own offer
+STR_SHARES_QUERY_TENDER_SELL                                    :{WHITE}Number of shares to sell
+STR_SHARES_CONFIRM_ACCEPT                                       :{WHITE}Pay {CURRENCY_LONG} for {COMMA} shares of {COMPANY} {COMPANY_NUM}?
+STR_SHARES_CONFIRM_TENDER_SELL                                  :{WHITE}Sell {COMMA} shares of {COMPANY} {COMPANY_NUM}{}for {CURRENCY_LONG}?
+STR_ERROR_CAN_T_RESPOND_OFFER                                   :{WHITE}Can't answer the offer...
+
+STR_NEWS_SHARE_OFFER                                            :{BIG_FONT}{BLACK}{COMPANY} offers you {COMMA} shares of {COMPANY} for {CURRENCY_LONG}. Click to show the offers.
+STR_NEWS_SHARE_APPROVAL                                         :{BIG_FONT}{BLACK}{COMPANY} wants to give {COMMA} of your shares to {COMPANY} and needs your approval. Click to show the offers.
+STR_NEWS_SHARE_TENDER                                           :{BIG_FONT}{BLACK}{COMPANY} makes a tender offer for the shares of {COMPANY} at {CURRENCY_LONG} per share. Click to show the offers.
+
+STR_SHARES_QUERY_BUY                                            :{WHITE}Number of shares to buy
+STR_SHARES_QUERY_SELL                                           :{WHITE}Number of shares to sell
+STR_SHARES_QUERY_PUBLISH                                        :{WHITE}Own shares to sell to the market
+STR_SHARES_QUERY_TENDER                                         :{WHITE}Price per share
+STR_SHARES_QUERY_DIVIDEND                                       :{WHITE}Target dividend in percent of the profit
+STR_SHARES_QUERY_OFFER                                          :{WHITE}Offer shares
+STR_SHARES_QUERY_OFFER_SHARES                                   :{WHITE}Shares:
+STR_SHARES_QUERY_OFFER_PRICE                                    :{WHITE}Total price:
+
+STR_SHARES_CONFIRM_CAPTION                                      :{WHITE}Confirm share trade
+STR_SHARES_CONFIRM_BUY                                          :{WHITE}Buy {COMMA} shares of {COMPANY} {COMPANY_NUM}{}for {CURRENCY_LONG}?
+STR_SHARES_CONFIRM_SELL                                         :{WHITE}Sell {COMMA} shares of {COMPANY} {COMPANY_NUM}{}for {CURRENCY_LONG}?
+STR_SHARES_CONFIRM_PUBLISH                                      :{WHITE}Go public and sell {COMMA} own shares{}to the market for {CURRENCY_LONG}?
+STR_SHARES_CONFIRM_TENDER                                       :{WHITE}Offer {CURRENCY_LONG} per share{}for the shares of {COMPANY} {COMPANY_NUM}?{}Paid to the market at once: {CURRENCY_LONG}
+STR_SHARES_CONFIRM_TENDER_PRIVATE                               :{WHITE}Offer {CURRENCY_LONG} per share to take{}{COMPANY} {COMPANY_NUM} private?{}Paid at once: {CURRENCY_LONG}
+STR_SHARES_CONFIRM_OFFER                                        :{WHITE}Offer {COMMA} shares of {COMPANY} {COMPANY_NUM}{}to {COMPANY} {COMPANY_NUM}{}for {CURRENCY_LONG} in total?
+
+STR_ERROR_CAN_T_BUY_SHARES                                      :{WHITE}Can't buy the shares...
+STR_ERROR_CAN_T_SELL_SHARES                                     :{WHITE}Can't sell the shares...
+STR_ERROR_CAN_T_GO_PUBLIC                                       :{WHITE}Can't go public...
+STR_ERROR_CAN_T_TENDER_SHARES                                   :{WHITE}Can't make this tender offer...
+STR_ERROR_CAN_T_OFFER_SHARES                                    :{WHITE}Can't offer the shares...
+STR_ERROR_CAN_T_SET_DIVIDEND                                    :{WHITE}Can't change the dividend...
+STR_ERROR_SHARES_NOT_ENOUGH                                     :{WHITE}... not enough shares
+STR_ERROR_SHARES_TOO_MANY_OFFERS                                :{WHITE}... too many open share offers
+STR_ERROR_SHARES_NO_OFFER                                       :{WHITE}... there is no such share offer
+STR_ERROR_SHARES_NOT_YOUR_OFFER                                 :{WHITE}... this offer is not yours to answer in this way
+STR_ERROR_SHARES_NEED_APPROVAL                                  :{WHITE}... the company is private and has not approved this transfer
+STR_ERROR_SHARES_PARENT_CYCLE                                   :{WHITE}... two companies would become parents of each other
+STR_ERROR_SHARES_ALREADY_PUBLIC                                 :{WHITE}... the company is public already
+STR_ERROR_SHARES_NOT_PUBLIC                                     :{WHITE}... the company is not public
+STR_ERROR_SHARES_MARKET_FUNDS                                   :{WHITE}... the stock market does not have enough money
+STR_ERROR_SHARES_PRICE_LIMIT                                    :{WHITE}... the price is outside your limit
+STR_ERROR_SHARES_PRICE_TOO_LOW                                  :{WHITE}... the price is too low to take the company private
+STR_ERROR_SHARES_TENDER_EXISTS                                  :{WHITE}... you already have a tender offer for this company
+STR_ERROR_SHARES_TENDER_FUNDS                                   :{WHITE}... the offering company does not have enough money of its own
+STR_ERROR_SHARES_OWN_FUNDS                                      :{WHITE}... borrowed money cannot be used to pay for shares
+STR_ERROR_SHARES_NO_DIRECT_TRADE                                :{WHITE}... companies cannot trade shares with each other while giving money is disabled
+STR_ERROR_SHARES_SUBSIDIARY_MONEY                               :{WHITE}This needs two thirds of the own shares. Money can still be sent with the approval of the shareholders
+STR_ERROR_SHARES_TOO_CHEAP                                      :{WHITE}A company with other shareholders cannot part with shares below their book value
+STR_ERROR_SHARES_GUEST                                          :{WHITE}Only a parent company holding every share may do this
+STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... you do not hold every share of this company
+STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... there can be no more companies
+STR_SHARES_VALUATION                                            :{BLACK}Market valuation: {WHITE}{CURRENCY_LONG}{BLACK}  Expected yearly profit: {WHITE}{CURRENCY_LONG}
+STR_SHARES_ISSUE_PRICE                                          :{BLACK}Issuing {COMMA} new shares pays {WHITE}{CURRENCY_LONG}
+STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}The parent company allows {WHITE}{COMMA}{BLACK} new shares
+STR_SHARES_ISSUE_BUTTON                                         :{BLACK}Issue shares
+STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}Issue new shares to the stock market at what a share is worth. All holders will own a smaller part of a larger company
+STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}Allow issue
+STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}As parent company, allow this company to issue new shares
+STR_SHARES_QUERY_ISSUE                                          :{WHITE}Number of new shares
+STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}New shares to allow (0 to withdraw)
+STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}Issue {COMMA} new shares to the market{}for {CURRENCY_LONG}?
+STR_SHARES_MONEY_LINE                                           :{WHITE}Money request {NUM}: {RAW_STRING} wants to send {CURRENCY_LONG} to {RAW_STRING}
+STR_SHARES_MONEY_DETAIL                                         :{SILVER}In favour: {DECIMAL}% of the shares held by companies (two thirds needed). The stock market also gets {CURRENCY_LONG} for its part
+STR_NEWS_SHARE_ISSUE_APPROVAL                                   :{BIG_FONT}{BLACK}{COMPANY} allows your company to issue {COMMA} new shares.
+STR_NEWS_SHARE_MONEY_REQUEST                                    :{BIG_FONT}{BLACK}{COMPANY} asks you as shareholder to agree to sending {CURRENCY_LONG} to {COMPANY}. Click to show the offers.
+STR_NEWS_SHARE_MONEY_SENT                                       :{BIG_FONT}{BLACK}With the approval of its shareholders, {COMPANY} sent {CURRENCY_LONG} to {COMPANY}.
+STR_ERROR_CAN_T_ISSUE_SHARES                                    :{WHITE}Can't issue shares...
+STR_ERROR_CAN_T_APPROVE_ISSUE                                   :{WHITE}Can't allow the issue...
+STR_ERROR_SHARES_TOO_MANY_SHARES                                :{WHITE}... the company cannot have that many shares
+STR_ERROR_SHARES_ISSUE_APPROVAL                                 :{WHITE}... the parent company has not approved this many new shares
+STR_ERROR_SHARES_NOT_PARENT                                     :{WHITE}... this needs the parent company, and no shares which the company holds itself
+STR_ERROR_SHARES_MARKET_PART                                    :{WHITE}The part of the stock market in this money cannot be paid
+STR_ERROR_SHARES_NO_VOTE_NEEDED                                 :{WHITE}... your company can send money without asking
+STR_ERROR_CAN_T_FOUND_SUBSIDIARY                                :{WHITE}Cannot found a subsidiary...
+STR_ERROR_CAN_T_EVICT                                           :{WHITE}Cannot remove the players...
+STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}Subsidiary
+STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}Found a new company of which this company holds every share
+STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}Capital of the new company
+STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}Remove players
+STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}Move the players of this wholly owned subsidiary to the spectators
 
 STR_COMPANY_VIEW_BUY_SHARE_BUTTON                               :{BLACK}Buy 25% share in company
 STR_COMPANY_VIEW_SELL_SHARE_BUTTON                              :{BLACK}Sell 25% share in company

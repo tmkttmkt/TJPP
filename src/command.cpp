@@ -22,6 +22,7 @@
 #include "town.h"
 #include "date_func.h"
 #include "company_func.h"
+#include "share_func.h"
 #include "company_base.h"
 #include "signal_func.h"
 #include "core/backup_type.hpp"
@@ -432,6 +433,15 @@ bool DoCommandPImplementation(Commands cmd, TileIndex tile, const CommandPayload
 	if (_pause_mode.Any() && !IsCommandAllowedWhilePaused(cmd) && !estimate_only) {
 		ShowErrorMessage(GetEncodedString(error_msg), GetEncodedString(STR_ERROR_NOT_ALLOWED_WHILE_PAUSED), WarningLevel::Info, x, y);
 		return false;
+	}
+
+	/* Rules which depend on who the local player is. */
+	if (!(intl_flags & DCIF_NETWORK_COMMAND) && IsLocalCompany()) {
+		const StringID refusal = GetShareCommandRefusal(cmd);
+		if (refusal != STR_NULL) {
+			ShowErrorMessage(GetEncodedString(error_msg), GetEncodedString(refusal), WarningLevel::Info, x, y);
+			return false;
+		}
 	}
 
 	CommandPayloadBaseUniquePtr modified_payload;

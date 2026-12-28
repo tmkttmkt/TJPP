@@ -9,6 +9,7 @@
 
 #include "stdafx.h"
 #include "company_base.h"
+#include "share_gui.h"
 #include "company_colour.h"
 #include "company_cmd.h"
 #include "company_func.h"
@@ -57,6 +58,8 @@
 
 #include <vector>
 
+#include "share_func.h"
+
 #include "safeguards.h"
 
 void ClearEnginesHiddenFlagOfCompany(CompanyID cid);
@@ -92,6 +95,7 @@ Company::Company(CompanyID index, StringID name_1, bool is_ai) : PoolItemBase(in
 	this->build_object_limit = (uint32_t)_settings_game.construction.build_object_frame_burst << 16;
 
 	std::fill(this->share_owners.begin(), this->share_owners.end(), INVALID_OWNER);
+	this->shares.Reset(index);
 	InvalidateWindowData(WindowClass::PerformanceDetail, 0, CompanyID::Invalid());
 }
 
@@ -113,6 +117,7 @@ void Company::PostDestructor(size_t index)
 	InvalidateWindowData(WindowClass::GraphLegend, 0, static_cast<int>(index));
 	InvalidateWindowData(WindowClass::PerformanceDetail, 0, static_cast<int>(index));
 	InvalidateWindowData(WindowClass::CompanyLeague, 0, 0);
+	InvalidateShareWindows();
 	InvalidateWindowData(WindowClass::LinkGraphLegend, 0);
 	/* If the currently shown error message has this company in it, then close it. */
 	InvalidateWindowData(WindowClass::ErrorMessage, 0);
@@ -148,6 +153,7 @@ void SetLocalCompany(CompanyID new_company)
 	assert(IsLocalCompany());
 
 	_current_company = _local_company = new_company;
+	NoteShareHome(new_company);
 
 	if (switching_company) {
 		InvalidateWindowClassesData(WindowClass::Company);
@@ -684,13 +690,15 @@ Company *DoStartupNewCompany(DoStartupNewCompanyFlag flags, CompanyID company)
 
 	c->colour = colour;
 
+	/* Nobody belongs to the company which had this number before. */
+	ForgetShareHome(c->index);
+	if (_network_server) NetworkServerForgetShareHome(c->index);
+
 	ResetCompanyLivery(c);
 	_company_colours[c->index] = c->colour;
 
 	/* Scale the initial loan based on the inflation rounded down to the loan interval. The maximum loan has already been inflation adjusted. */
 	c->money = c->current_loan = std::min<int64_t>((INITIAL_LOAN * _economy.inflation_prices >> 16) / LOAN_INTERVAL * LOAN_INTERVAL, _economy.max_loan);
-
-	std::fill(c->share_owners.begin(), c->share_owners.end(), INVALID_OWNER);
 
 	c->avail_railtypes = GetCompanyRailTypes(c->index);
 	c->avail_roadtypes = GetCompanyRoadTypes(c->index);
@@ -1000,6 +1008,7 @@ void CompanyAdminRemove(CompanyID company_id, CompanyRemoveReason reason)
 CommandCost CmdCompanyCtrl(DoCommandFlags flags, CompanyCtrlAction cca, CompanyID company_id, CompanyRemoveReason reason, ClientID client_id, CompanyID to_merge_id)
 {
 	InvalidateWindowData(WindowClass::CompanyLeague, 0, 0);
+	InvalidateShareWindows();
 
 	switch (cca) {
 		case CompanyCtrlAction::New: { // Create a new company
@@ -1129,7 +1138,7 @@ CommandCost CmdCompanyCtrl(DoCommandFlags flags, CompanyCtrlAction cca, CompanyI
 
 			c->bankrupt_flags |= CBRF_SALE;
 			if (c->bankrupt_asked.None()) c->bankrupt_flags |= CBRF_SALE_ONLY;
-			c->bankrupt_value = CalculateCompanyValue(c, false);
+			c->bankrupt_value = CalculateCompanyBuyoutValue(c);
 			c->bankrupt_asked = CompanyMask{}.Set(c->index); // Don't ask the owner
 			c->bankrupt_timeout = 0;
 			CloseWindowById(WindowClass::BuyCompany, c->index);

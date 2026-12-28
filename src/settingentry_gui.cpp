@@ -1265,6 +1265,7 @@ SettingsContainer &GetSettingsTree()
 			ai->Add(new SettingEntry("economy.give_money"));
 			ai->Add(new SettingEntry("economy.allow_shares"));
 			ai->Add(new ConditionallyHiddenSettingEntry("economy.min_years_for_shares", []() -> bool { return !GetGameSettings().economy.allow_shares; }));
+				ai->Add(new ConditionallyHiddenSettingEntry("economy.share_speculation", []() -> bool { return !GetGameSettings().economy.allow_shares; }));
 			ai->Add(new SettingEntry("difficulty.money_cheat_in_multiplayer"));
 			ai->Add(new SettingEntry("difficulty.rename_towns_in_multiplayer"));
 			ai->Add(new SettingEntry("difficulty.override_town_settings_in_multiplayer"));

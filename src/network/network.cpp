@@ -30,6 +30,7 @@
 #include "../core/random_func.hpp"
 #include "../window_func.h"
 #include "../company_func.h"
+#include "../share_func.h"
 #include "../company_base.h"
 #include "../landscape_type.h"
 #include "../rev.h"
@@ -243,6 +244,9 @@ uint NetworkClientCount() {
 std::string NetworkChangeCompanyPassword(CompanyID company_id, std::string password)
 {
 	if (password.compare("*") == 0) password = "";
+
+	/* A guest from a parent company must not lock out the other owners. */
+	if (company_id == _local_company && IsRestrictedShareGuest(GetShareHome(), company_id)) return {};
 
 	if (_network_server) {
 		NetworkServerSetCompanyPassword(company_id, password, false);

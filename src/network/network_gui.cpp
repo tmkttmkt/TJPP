@@ -56,6 +56,8 @@
 
 #include <map>
 
+#include "../share_func.h"
+
 #include "../safeguards.h"
 
 static void ShowNetworkStartServerWindow();
@@ -1657,7 +1659,7 @@ private:
 		if (_network_server) {
 			NetworkServerDoMove(ClientID::Server, company_id);
 			MarkWholeScreenDirty();
-		} else if (NetworkCompanyIsPassworded(company_id)) {
+		} else if (NetworkCompanyIsPassworded(company_id) && !IsInShareGroup(GetShareHome(), company_id)) {
 			w->query_widget = WID_CL_COMPANY_JOIN;
 			w->join_company = company_id;
 			ShowQueryString({}, STR_NETWORK_NEED_COMPANY_PASSWORD_CAPTION, NETWORK_PASSWORD_LENGTH, w, CS_ALPHANUMERAL, QueryStringFlag::Password);

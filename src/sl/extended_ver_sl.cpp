@@ -128,6 +128,7 @@ const std::initializer_list<SlxiSubChunkInfo> _sl_xv_sub_chunk_infos = {
 	{ XSLFI_ORDER_EXTRA_DATA,                 XSCF_NULL,                4,   4, "order_extra_data",                 nullptr, nullptr, nullptr          },
 	{ XSLFI_COMPANY_RGB24,                    XSCF_NULL,                1,   1, "company_rgb24",                    nullptr, nullptr, nullptr          },
 	{ XSLFI_COMPANIES_240,                    XSCF_NULL,                1,   1, "companies_240",                    nullptr, nullptr, nullptr          },
+	{ XSLFI_SHARES,                           XSCF_NULL,                2,   2, "tjpp_shares",                      nullptr, nullptr, "TJSH"           },
 	{ XSLFI_WHOLE_MAP_CHUNK,                  XSCF_NULL,                3,   3, "whole_map_chunk",                  nullptr, nullptr, "WMAP"           },
 	{ XSLFI_ST_LAST_VEH_TYPE,                 XSCF_NULL,                1,   1, "station_last_veh_type",            nullptr, nullptr, nullptr          },
 	{ XSLFI_SELL_AT_DEPOT_ORDER,              XSCF_NULL,                1,   1, "sell_at_depot_order",              nullptr, nullptr, nullptr          },
@@ -341,9 +342,10 @@ void SlXvSetCurrentState()
 		_sl_xv_feature_versions[XSLFI_ERNC_CHUNK] = 1;
 	}
 	if (_sl_export_jgrpp) {
-		/* Versions as used by JGRPP 0.74.0, which has neither of the TJPP features. */
+		/* Versions as used by JGRPP 0.74.0, which has none of the TJPP features. */
 		_sl_xv_feature_versions[XSLFI_COMPANY_RGB24] = 0;
 		_sl_xv_feature_versions[XSLFI_COMPANIES_240] = 0;
+		_sl_xv_feature_versions[XSLFI_SHARES] = 0;
 		_sl_xv_feature_versions[XSLFI_COMPANY_PW] = 2;
 		if (_sl_xv_feature_versions[XSLFI_WHOLE_MAP_CHUNK] != 0) _sl_xv_feature_versions[XSLFI_WHOLE_MAP_CHUNK] = 2;
 	}

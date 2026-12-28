@@ -49,6 +49,8 @@
 
 #include "table/strings.h"
 
+#include "share_func.h"
+
 #include "safeguards.h"
 
 
@@ -217,6 +219,8 @@ static void _GenerateWorld()
 		}
 
 		BasePersistentStorageArray::SwitchMode(PSM_LEAVE_GAMELOOP);
+
+		if (_game_mode != GameMode::Editor) SeedShareMarket();
 
 		ResetObjectToPlace();
 		cur_company.Trash();
