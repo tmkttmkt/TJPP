@@ -14,6 +14,9 @@
 #include "../core/backup_type.hpp"
 #include "../map_func.h"
 #include "../misc_cmd.h"
+#include "../network/network.h"
+#include "../network/network_base.h"
+#include "../network/network_func.h"
 #include "../share_base.h"
 #include "../share_cmd.h"
 #include "../share_func.h"
@@ -1830,6 +1833,56 @@ TEST_CASE("Shares - a company with other owners cannot give a subsidiary away", 
 	CHECK(RunAs<Commands::ShareOfferCreate>(0, t[2]->index, t[1]->index, uint32_t{SHARES_INITIAL}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_TOO_CHEAP);
 	/* At book value the owners of company 0 lose nothing. */
 	CHECK(RunAs<Commands::ShareOfferCreate>(0, t[2]->index, t[1]->index, uint32_t{SHARES_INITIAL}, Money{1000000}).Succeeded());
+}
+
+TEST_CASE("Shares - client list shows the home company independently of restrictions", "[shares]")
+{
+	ShareTestCompanies t(4);
+	const CompanyID parent(0), child(1), grandchild(2), other(3);
+	REQUIRE(t[1]->shares.Move(child, parent, SHARES_INITIAL));
+	REQUIRE(t[2]->shares.Move(grandchild, child, 6000));
+
+	AutoRestoreBackup<bool> network(_networking, true);
+	AutoRestoreBackup<ClientID> own(_network_own_client_id, ClientID::Server);
+	NetworkClientInfo *ci = NetworkClientInfo::Create(ClientID::Server);
+	auto move = [&](CompanyID destination) {
+		ci->UpdateShareHome(destination);
+		ci->client_playas = destination;
+	};
+	move(child);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	CHECK(GetShareHome() == child);
+	move(parent);
+	move(child);
+	CHECK_FALSE(IsRestrictedShareGuest(GetShareHome(), child));
+	CHECK(ci->IsVisitingSubsidiary());
+	move(COMPANY_SPECTATOR);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	CHECK(GetShareHome() == parent);
+	move(grandchild);
+	CHECK(GetShareHome() == parent);
+	CHECK(ci->IsVisitingSubsidiary());
+	CHECK(IsRestrictedShareGuest(GetShareHome(), grandchild));
+
+	/* A late joiner receives just the two company IDs, without the server's flags. */
+	NetworkClientInfo *copy = NetworkClientInfo::Create();
+	copy->client_playas = ci->client_playas;
+	copy->share_home = ci->share_home;
+	CHECK(copy->IsVisitingSubsidiary());
+	REQUIRE(t[2]->shares.Move(child, grandchild, 6000));
+	CHECK_FALSE(copy->IsVisitingSubsidiary());
+	move(ci->share_home);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	move(other);
+	CHECK(GetShareHome() == other);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	move(parent);
+	move(child);
+	ci->share_home = CompanyID::Invalid(); // Evicted, or the parent was removed.
+	move(COMPANY_SPECTATOR);
+	CHECK(ci->share_home == CompanyID::Invalid());
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	_networkclientinfo_pool.CleanPool();
 }
 
 TEST_CASE("Shares - guests from a parent company", "[shares]")

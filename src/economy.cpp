@@ -395,6 +395,11 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 	/* Shares and share offers do not move money when a company disappears. */
 	RemoveCompanyFromShares(old_owner, new_owner);
 
+	/* Whoever takes over keeps the access agreements. Without a successor they are needed until
+	 * the vehicles on the property of the company have been dealt with. */
+	const bool had_rail_agreement = HasAnyInfraAgreement(VehicleType::Train, old_owner);
+	if (new_owner != INVALID_OWNER) InheritInfraAgreements(old_owner, new_owner);
+
 	/* Temporarily increase the company's money, to be sure that
 	 * removing their property doesn't fail because of lack of money.
 	 * Not too drastically though, because it could overflow */
@@ -450,7 +455,7 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 			if (v->owner == old_owner && IsCompanyBuildableVehicleType(v->type)) {
 				if (new_owner == INVALID_OWNER) {
 					if (v->Previous() == nullptr) {
-						if (IsInfrastructureSharingEnabled(VehicleType::Train) && v->type == VehicleType::Train && Train::From(v)->IsFrontEngine() && !Train::From(v)->IsVirtual()) {
+						if ((IsInfrastructureSharingEnabled(VehicleType::Train) || had_rail_agreement) && v->type == VehicleType::Train && Train::From(v)->IsFrontEngine() && !Train::From(v)->IsVirtual()) {
 							DeleteVisibleTrain(Train::From(v));
 						} else {
 							delete v;
@@ -533,6 +538,7 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 		/* Depending on sharing settings, other companies could be affected too.
 		 * Let the infrastructure sharing code handle this. */
 		HandleSharingCompanyDeletion(old_owner);
+		RemoveInfraAgreements(old_owner);
 	}
 	TraceRestrictUpdateCompanyID(old_owner, new_owner);
 
@@ -566,7 +572,7 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 			 * because of different owner of crossing and approaching train */
 
 			UpdateAllBlockSignals(new_owner);
-		} else if (IsInfrastructureSharingEnabled(VehicleType::Train)) {
+		} else if (IsInfrastructureSharingEnabled(VehicleType::Train) || had_rail_agreement) {
 			/* tracks are being removed while sharing is enabled.
 			 * Thus, update all signals and crossings. */
 			UpdateAllBlockSignals();
@@ -2487,6 +2493,9 @@ static void DoAcquireCompany(Company *c, bool hostile_takeover)
 	AddCompanyNewsItem(std::move(headline), std::move(cni));
 	AI::BroadcastNewEvent(new ScriptEventCompanyMerger(ci, _current_company));
 	Game::NewEvent(new ScriptEventCompanyMerger(ci, _current_company));
+
+	/* The buyer of a bankrupt company does not take over its loan, so what the price does not cover is left over. */
+	if (!hostile_takeover && c->months_of_bankruptcy >= 7 && (c->bankrupt_flags & CBRF_SALE) == 0) PursueBankruptDebt(c, c->bankrupt_value);
 
 	ChangeOwnershipOfBoughtCompany(ci, _current_company);
 

@@ -786,6 +786,9 @@ enum class Commands : uint8_t {
 	ShareMoneyRequest,                      ///< ask the shareholders to agree to a money transfer
 	ShareMoneyRequestAsParent,              ///< as ShareMoneyRequest, with the agreement of the parent company
 	ShareMoneyApprove,                      ///< agree to a money transfer as shareholder
+	AssetSpinoff,                           ///< move property into a new wholly owned subsidiary
+	AssetTransfer,                          ///< offer or hand property to another company
+	AssetOfferRespond,                      ///< answer an offer of property
 	End,                                    ///< Must ALWAYS be on the end of this list!! (period)
 };
 

@@ -29,6 +29,8 @@ struct ShareTradePayments {
 };
 
 void InitializeShares();
+Company *FoundShareSubsidiary(CompanyID owner, Money capital);
+Money GetShareAssetValue(Money yearly_profit, Money balance);
 
 CompanyID GetParentCompany(CompanyID company);
 bool CanReceiveShares(CompanyID holder, CompanyID from, CompanyID target, uint32_t shares);
@@ -39,6 +41,9 @@ uint32_t GetShareRemovalCount();
 void TransferShares(Company *target, CompanyID from, CompanyID to, uint32_t shares);
 void IssueShares(Company *target, uint32_t shares);
 void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner);
+void NoteAssetReceipt(CompanyID giver, CompanyID receiver, Money amount);
+void PursueBankruptDebt(const Company *c, Money paid);
+void PruneAssetReceipts();
 Money GetShareFunds(CompanyID company);
 Money GetShareUnpaidDividends(const Company *c);
 bool ShareOfferNeedsApproval(const ShareOffer &offer);
@@ -75,6 +80,17 @@ inline bool IsShareTwoThirds(uint64_t held, uint32_t issued)
 
 int64_t MulDivShares(int64_t value, int64_t factor, int64_t divisor, bool round_up);
 Money CalculateShareValuation(Money profit, Money balance);
+/**
+ * The property of companies is added up from the whole map. While one of these exists that is done only once, so the
+ * map and the vehicles must not change meanwhile.
+ */
+struct SharePropertyScope {
+	SharePropertyScope();
+	~SharePropertyScope();
+	SharePropertyScope(const SharePropertyScope &) = delete;
+	SharePropertyScope &operator=(const SharePropertyScope &) = delete;
+};
+
 Money GetShareBalance(const Company *c, uint32_t paid);
 Money GetShareExpectedProfit(const Company *c);
 Money GetShareBaseValuation(const Company *c);

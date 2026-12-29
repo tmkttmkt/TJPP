@@ -26,7 +26,7 @@ struct NetworkClientInfo : NetworkClientInfoPool::PoolItem<&_networkclientinfo_p
 	std::string client_name{};                      ///< Name of the client
 	std::string public_key{};                       ///< The public key of the client.
 	CompanyID client_playas = CompanyID::Invalid(); ///< As which company is this client playing (CompanyID)
-	CompanyID share_home = CompanyID::Invalid();    ///< Server only: company the client belongs to by their own right.
+	CompanyID share_home = CompanyID::Invalid();    ///< Company the client belongs to by their own right, supplied by the server.
 	CompanyID share_dropped = CompanyID::Invalid(); ///< Server only: company the client was just removed from.
 	bool share_access = false;                      ///< Server only: the client plays a company below #share_home.
 	bool share_evict = false;                       ///< Server only: the client is to be moved to the spectators.
@@ -44,6 +44,9 @@ struct NetworkClientInfo : NetworkClientInfoPool::PoolItem<&_networkclientinfo_p
 	~NetworkClientInfo();
 
 	static NetworkClientInfo *GetByClientID(ClientID client_id);
+
+	void UpdateShareHome(CompanyID destination);
+	bool IsVisitingSubsidiary() const;
 };
 
 #endif /* NETWORK_BASE_H */

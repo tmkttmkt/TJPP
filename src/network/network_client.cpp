@@ -838,6 +838,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerClientInfo(Packet
 	CompanyID playas = (CompanyID)p.Recv_uint8();
 
 	std::string name = p.Recv_string(NETWORK_NAME_LENGTH);
+	const CompanyID home{p.Recv_uint8()};
 	//std::string public_key = p.Recv_string(NETWORK_PUBLIC_KEY_LENGTH);
 
 	if (this->status < ServerStatus::Authorized) return NetworkRecvStatus::MalformedPacket;
@@ -857,6 +858,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerClientInfo(Packet
 			 * Do not display that for now */
 		}
 
+		ci->share_home = home;
 		/* Make sure we're in the company the server tells us to be in,
 		 * for the rare case that we get moved while joining. */
 		if (client_id == _network_own_client_id) SetLocalCompany(!Company::IsValidID(playas) ? COMPANY_SPECTATOR : playas);
@@ -880,6 +882,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerClientInfo(Packet
 	/* We don't have this client_id yet, find an empty client_id, and put the data there */
 	ci = NetworkClientInfo::Create(client_id);
 	ci->client_playas = playas;
+	ci->share_home = home;
 	if (client_id == _network_own_client_id) this->SetInfo(ci);
 
 	ci->client_name = std::move(name);
@@ -1635,7 +1638,9 @@ void NetworkClientsToSpectators(CompanyID cid)
 	if (cid == _local_company) SetLocalCompany(COMPANY_SPECTATOR);
 
 	for (NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
+		if (ci->share_home == cid) ci->share_home = CompanyID::Invalid();
 		if (ci->client_playas != cid) continue;
+		ci->share_access = false;
 		NetworkTextMessage(NetworkAction::CompanySpectator, CC_DEFAULT, false, ci->client_name);
 		ci->client_playas = COMPANY_SPECTATOR;
 	}

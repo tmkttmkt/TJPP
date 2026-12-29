@@ -25,6 +25,7 @@ void AddShareTenderNews(const ShareTender &tender);
 void AddShareIssueApprovalNews(CompanyID target, uint32_t shares);
 void AddShareMoneyRequestNews(const ShareMoneyRequest &request);
 void AddShareMoneySentNews(const ShareMoneyRequest &request);
+void AddDebtPursuedNews(const Company *bankrupt, CompanyID receiver, Money amount);
 void InvalidateShareWindows();
 void CloseShareWindows();
 

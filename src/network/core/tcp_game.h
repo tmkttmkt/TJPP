@@ -229,6 +229,7 @@ protected:
 	 * uint32_t  ID of the client (always unique on a server. 1 = server, 0 is invalid).
 	 * uint8_t   ID of the company the client is playing as (255 for spectators).
 	 * string    Name of the client.
+	 * uint8_t   ID of the client's home company (255 if none).
 	 * @param p The packet that was just received.
 	 * @return The state the network should have.
 	 */

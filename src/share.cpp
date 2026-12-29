@@ -10,14 +10,21 @@
 #include "stdafx.h"
 #include "company_base.h"
 #include "company_func.h"
+#include "company_gui.h"
+#include "date_func.h"
+#include "economy_type.h"
 #include "network/network.h"
+#include "network/network_base.h"
 #include "network/network_func.h"
 #include "debug.h"
+#include "infrastructure_func.h"
 #include "share_base.h"
 #include "share_func.h"
 #include "share_gui.h"
 #include "settings_type.h"
 #include "window_func.h"
+
+#include <map>
 
 #include "table/strings.h"
 
@@ -35,6 +42,7 @@ void InitializeShares()
 {
 	_share_state = {};
 	_share_home = CompanyID::Invalid();
+	RebuildInfraAgreements();
 }
 
 /**
@@ -119,6 +127,9 @@ bool IsShareGuestForbiddenCommand(Commands cmd)
 		case Commands::ShareIssueApprove:
 		case Commands::ShareMoneyRequest:
 		case Commands::ShareMoneyApprove:
+		case Commands::AssetSpinoff:
+		case Commands::AssetTransfer:
+		case Commands::AssetOfferRespond:
 			return true;
 
 		default:
@@ -136,7 +147,7 @@ StringID GetShareCommandRefusal(Commands cmd)
 {
 	if (!_settings_game.economy.allow_shares) return STR_NULL;
 	if (IsShareCommandRefused(cmd, GetShareHome(), _local_company)) return STR_ERROR_SHARES_GUEST;
-	if (cmd == Commands::ShareFoundSubsidiary && _networking && NetworkMaxCompaniesReached()) return STR_ERROR_SHARES_TOO_MANY_COMPANIES;
+	if ((cmd == Commands::ShareFoundSubsidiary || cmd == Commands::AssetSpinoff) && _networking && NetworkMaxCompaniesReached()) return STR_ERROR_SHARES_TOO_MANY_COMPANIES;
 	return STR_NULL;
 }
 
@@ -294,6 +305,10 @@ void NoteShareHome(CompanyID company)
 /** Get the company the local player belongs to. */
 CompanyID GetShareHome()
 {
+	if (_networking) {
+		const NetworkClientInfo *ci = NetworkClientInfo::GetByClientID(_network_own_client_id);
+		if (ci != nullptr) return Company::IsValidID(ci->share_home) ? ci->share_home : _local_company;
+	}
 	return Company::IsValidID(_share_home) ? _share_home : _local_company;
 }
 
@@ -457,7 +472,8 @@ static bool IsShareIDUsed(ShareOfferID id)
 {
 	return std::ranges::find(_share_state.offers, id, &ShareOffer::id) != _share_state.offers.end() ||
 			std::ranges::find(_share_state.tenders, id, &ShareTender::id) != _share_state.tenders.end() ||
-			std::ranges::find(_share_state.money_requests, id, &ShareMoneyRequest::id) != _share_state.money_requests.end();
+			std::ranges::find(_share_state.money_requests, id, &ShareMoneyRequest::id) != _share_state.money_requests.end() ||
+			std::ranges::find(_share_state.asset_offers, id, &AssetOffer::id) != _share_state.asset_offers.end();
 }
 
 /**
@@ -525,6 +541,147 @@ void IssueShares(Company *target, uint32_t shares)
 	OnSharesChanged(target, old_parent);
 }
 
+/** How long a receiver is liable for the debts of the giver: five years. */
+static constexpr int32_t ASSET_RECEIPT_DAYS = 5 * 365 + 1;
+
+/** Forget receipts which are older than five years or have been used up. */
+void PruneAssetReceipts()
+{
+	const int32_t today = EconTime::CurDate().base();
+	std::erase_if(_share_state.asset_receipts, [&](const AssetReceipt &r) { return r.amount <= 0 || today - r.date > ASSET_RECEIPT_DAYS; });
+}
+
+/** Add a receipt to the list. */
+static void AddAssetReceipt(const AssetReceipt &receipt)
+{
+	if (receipt.giver == receipt.receiver || receipt.amount <= 0) return;
+	for (AssetReceipt &r : _share_state.asset_receipts) {
+		if (r.giver == receipt.giver && r.receiver == receipt.receiver && r.date == receipt.date) {
+			r.amount += receipt.amount;
+			return;
+		}
+	}
+	_share_state.asset_receipts.push_back(receipt);
+}
+
+/**
+ * Take an amount off the receipts of \a receiver from \a giver, the oldest first.
+ * @return What is left of the amount when the receipts are used up.
+ */
+static Money UseAssetReceipts(CompanyID giver, CompanyID receiver, Money amount)
+{
+	while (amount > 0) {
+		AssetReceipt *oldest = nullptr;
+		for (AssetReceipt &r : _share_state.asset_receipts) {
+			if (r.giver != giver || r.receiver != receiver || r.amount <= 0) continue;
+			if (oldest == nullptr || r.date < oldest->date) oldest = &r;
+		}
+		if (oldest == nullptr) break;
+		const Money used = std::min(oldest->amount, amount);
+		oldest->amount -= used;
+		amount -= used;
+	}
+	return amount;
+}
+
+/**
+ * Note that a company got property from another one. What goes back to where it came from is no gain any more, so that is
+ * taken off first and only the rest is noted.
+ * @param giver Where it came from.
+ * @param receiver Who got it.
+ * @param amount What it got, less what it paid and the loan it took over.
+ */
+void NoteAssetReceipt(CompanyID giver, CompanyID receiver, Money amount)
+{
+	PruneAssetReceipts();
+	if (giver == receiver || amount <= 0) return;
+	amount = UseAssetReceipts(receiver, giver, amount);
+	PruneAssetReceipts();
+	AddAssetReceipt({giver, receiver, amount, EconTime::CurDate().base()});
+}
+
+/** What each company still has from \a giver. */
+static std::map<CompanyID, Money> GetAssetReceivers(CompanyID giver)
+{
+	std::map<CompanyID, Money> receivers;
+	for (const AssetReceipt &r : _share_state.asset_receipts) {
+		if (r.giver == giver && r.receiver != giver && Company::IsValidID(r.receiver)) receivers[r.receiver] += r.amount;
+	}
+	return receivers;
+}
+
+
+/**
+ * Leave the debt which a bankrupt company leaves behind with those which got property from it in the last five
+ * years: each takes over a loan of at most what it got, several of them in proportion to that. Loans stay multiples of
+ * #LOAN_INTERVAL, so what is below that stays with the bank.
+ * @param c The company which is about to be removed.
+ * @param paid What a buyer of it pays.
+ */
+void PursueBankruptDebt(const Company *c, Money paid)
+{
+	if (!_settings_game.economy.allow_shares) return;
+	PruneAssetReceipts();
+
+	const Money debt = c->current_loan - c->money - paid;
+	if (debt <= 0) return;
+
+	const std::map<CompanyID, Money> receivers = GetAssetReceivers(c->index);
+	Money total = 0;
+	for (const auto &[company, amount] : receivers) total += amount;
+
+	for (const auto &[company, amount] : receivers) {
+		Money share = debt >= total ? amount : Money{MulDivShares(static_cast<int64_t>(debt), static_cast<int64_t>(amount), static_cast<int64_t>(total), false)};
+		share -= share % LOAN_INTERVAL;
+		if (share <= 0) continue;
+
+		Company *receiver = Company::Get(company);
+		receiver->current_loan += share;
+		UseAssetReceipts(c->index, company, share);
+		AddDebtPursuedNews(c, company, share);
+		InvalidateCompanyWindows(receiver, true);
+	}
+}
+
+/**
+ * Follow up on the receipts of a company which ceases to exist.
+ * @param old_owner The company.
+ * @param new_owner The company which takes over all of it without paying, or INVALID_OWNER.
+ */
+static void RemoveCompanyFromReceipts(CompanyID old_owner, CompanyID new_owner)
+{
+	PruneAssetReceipts();
+	std::vector<AssetReceipt> &receipts = _share_state.asset_receipts;
+
+	if (new_owner != old_owner && Company::IsValidID(new_owner)) {
+		for (AssetReceipt &r : receipts) {
+			if (r.giver == old_owner) r.giver = new_owner;
+			if (r.receiver == old_owner) r.receiver = new_owner;
+		}
+		std::erase_if(receipts, [](const AssetReceipt &r) { return r.giver == r.receiver; });
+		return;
+	}
+
+	/* The company cannot be made to pay for what it got any more. Those which got it on from there take its place, or it
+	 * would be enough to pass property on and give up the company in the middle. */
+	std::map<CompanyID, Money> next = GetAssetReceivers(old_owner);
+	std::vector<AssetReceipt> passed;
+	for (const AssetReceipt &r : receipts) {
+		if (r.receiver != old_owner || r.giver == old_owner) continue;
+		Money total = 0;
+		for (const auto &[company, amount] : next) total += amount;
+		if (total <= 0) break;
+		const Money take = std::min(r.amount, total);
+		for (auto &[company, amount] : next) {
+			const Money part = MulDivShares(static_cast<int64_t>(take), static_cast<int64_t>(amount), static_cast<int64_t>(total), false);
+			amount -= part;
+			passed.push_back({r.giver, company, part, r.date});
+		}
+	}
+	std::erase_if(receipts, [&](const AssetReceipt &r) { return r.giver == old_owner || r.receiver == old_owner; });
+	for (const AssetReceipt &r : passed) AddAssetReceipt(r);
+}
+
 /**
  * Handle the shares and offers of a company which ceases to exist.
  * Its own shares vanish. Shares it holds go to the stock market, without payment. Giving them back to the issuing
@@ -538,6 +695,7 @@ void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner)
 	Company *old_company = Company::GetIfValid(old_owner);
 	if (old_company == nullptr) return;
 	_share_removal_count++;
+	RemoveCompanyFromReceipts(old_owner, new_owner);
 
 	std::erase_if(_share_state.offers, [&](const ShareOffer &offer) {
 		return offer.seller == old_owner || offer.buyer == old_owner || offer.target == old_owner;
@@ -547,6 +705,9 @@ void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner)
 	});
 	std::erase_if(_share_state.money_requests, [&](const ShareMoneyRequest &request) {
 		return request.sender == old_owner || request.dest == old_owner;
+	});
+	std::erase_if(_share_state.asset_offers, [&](const AssetOffer &offer) {
+		return offer.seller == old_owner || offer.buyer == old_owner;
 	});
 
 	/* The shares of the removed company vanish with it, which also ends its place in any chain of parents. */
@@ -661,6 +822,18 @@ void AfterLoadShares()
 	std::erase_if(_share_state.offers, repeated);
 	std::erase_if(_share_state.tenders, repeated);
 	std::erase_if(_share_state.money_requests, repeated);
+	std::erase_if(_share_state.asset_offers, repeated);
+
+	std::erase_if(_share_state.asset_offers, [](const AssetOffer &offer) {
+		return !Company::IsValidID(offer.seller) || !Company::IsValidID(offer.buyer) || offer.seller == offer.buyer || offer.price < 0 || offer.debt < 0;
+	});
+	std::erase_if(_share_state.asset_receipts, [](const AssetReceipt &r) {
+		return !Company::IsValidID(r.giver) || !Company::IsValidID(r.receiver) || r.giver == r.receiver || r.amount <= 0;
+	});
+	std::erase_if(_share_state.agreements, [](const InfraAgreement &a) {
+		return !Company::IsValidID(a.first) || !Company::IsValidID(a.second) || a.first == a.second;
+	});
+	RebuildInfraAgreements();
 
 	if (_share_state.market_cash < 0) _share_state.market_cash = 0;
 	_share_state.wave = Clamp(_share_state.wave, -1000, 10000);

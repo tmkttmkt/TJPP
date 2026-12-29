@@ -1586,6 +1586,14 @@ public:
 			tr = tr.Indent(d.width + WidgetDimensions::scaled.hsep_normal, rtl);
 		}
 
+		if (ci->IsVisitingSubsidiary()) {
+			const Dimension icon = GetScaledSpriteSize(SPR_COMPANY_ICON);
+			DrawSpriteIgnorePadding(SPR_COMPANY_ICON, GetCompanyPalette(ci->share_home), tr.WithWidth(icon.width, rtl), {AlignmentH::Centre, AlignmentV::Middle});
+			tr = tr.Indent(icon.width + WidgetDimensions::scaled.hsep_normal, rtl);
+			const std::string origin = GetString(STR_NETWORK_CLIENT_LIST_FROM_PARENT, ci->share_home + 1);
+			DrawString(tr, origin, TextColour::Black);
+			tr = tr.Indent(GetStringBoundingBox(origin).width + WidgetDimensions::scaled.hsep_normal, rtl);
+		}
 		DrawString(tr, GetString(STR_JUST_RAW_STRING, ci->client_name), TextColour::Black);
 	}
 
@@ -1847,6 +1855,9 @@ public:
 				resize.width = 1;
 				fill.height = resize.height = this->line_height;
 				size.height = std::max(size.height, 5 * this->line_height);
+				/* Keep room for the player's name beside the parent company marker. */
+				size.width = std::max<uint>(size.width, ScaleGUITrad(180) + GetScaledSpriteSize(SPR_COMPANY_ICON).width +
+						GetStringBoundingBox(GetString(STR_NETWORK_CLIENT_LIST_FROM_PARENT, MAX_COMPANIES)).width);
 				break;
 			}
 		}

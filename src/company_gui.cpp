@@ -28,6 +28,7 @@
 #include "tilehighlight_func.h"
 #include "company_base.h"
 #include "share_gui.h"
+#include "asset_transfer_gui.h"
 #include "company_colour.h"
 #include "company_cmd.h"
 #include "share_cmd.h"
@@ -2109,7 +2110,7 @@ static constexpr std::initializer_list<NWidgetPart> _nested_company_widgets = {
 							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_SHARES), SetStringTip(STR_COMPANY_VIEW_SHARES_BUTTON, STR_COMPANY_VIEW_SHARES_TOOLTIP),
 						EndContainer(),
 						NWidget(NWID_SELECTION, Colours::Invalid, WID_C_SELECT_SUBSIDIARY),
-							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_FOUND_SUBSIDIARY), SetStringTip(STR_COMPANY_VIEW_FOUND_BUTTON, STR_COMPANY_VIEW_FOUND_TOOLTIP),
+							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_GROUP_MANAGEMENT), SetStringTip(STR_COMPANY_VIEW_GROUP_BUTTON, STR_COMPANY_VIEW_GROUP_TOOLTIP),
 							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_EVICT), SetStringTip(STR_COMPANY_VIEW_EVICT_BUTTON, STR_COMPANY_VIEW_EVICT_TOOLTIP),
 						EndContainer(),
 						NWidget(NWID_SELECTION, Colours::Invalid, WID_C_SELECT_HOSTILE_TAKEOVER),
@@ -2156,7 +2157,7 @@ struct CompanyWindow : Window
 	/** Display planes in the company window. */
 	enum CompanyWindowPlanes : uint8_t {
 		/* Display planes of the #WID_C_SELECT_SUBSIDIARY selection widget. */
-		CWP_SUB_FOUND = 0, ///< Display the button to found a subsidiary.
+		CWP_SUB_GROUP = 0, ///< Display the group management button.
 		CWP_SUB_EVICT,     ///< Display the button to remove players.
 
 		/* Display planes of the #WID_C_SELECT_MULTIPLAYER selection widget. */
@@ -2206,12 +2207,12 @@ struct CompanyWindow : Window
 
 			reinit |= this->GetWidget<NWidgetStacked>(WID_C_SELECT_SHARES)->SetDisplayedPlane(_settings_game.economy.allow_shares ? 0 : (int)SZSP_NONE);
 
-			/* Found a subsidiary from the own company, remove players of a wholly owned one from its parent. */
+			/* Manage the group from the own company, remove players of a wholly owned one from its parent. */
 			{
 				int plane = SZSP_NONE;
 				if (_settings_game.economy.allow_shares) {
 					if (local) {
-						plane = CWP_SUB_FOUND;
+						plane = CWP_SUB_GROUP;
 					} else if (_networking && !c->is_ai && HasFullShareControl(_local_company, c->index)) {
 						plane = CWP_SUB_EVICT;
 					}
@@ -2221,7 +2222,7 @@ struct CompanyWindow : Window
 
 			/* Guests from a parent company cannot change who the company is. */
 			const bool guest = local && IsRestrictedShareGuest(GetShareHome(), c->index);
-			for (WidgetID widget : {WID_C_NEW_FACE, WID_C_COLOUR_SCHEME, WID_C_PRESIDENT_NAME, WID_C_COMPANY_NAME, WID_C_COMPANY_PASSWORD, WID_C_FOUND_SUBSIDIARY}) {
+			for (WidgetID widget : {WID_C_NEW_FACE, WID_C_COLOUR_SCHEME, WID_C_PRESIDENT_NAME, WID_C_COMPANY_NAME, WID_C_COMPANY_PASSWORD}) {
 				this->SetWidgetDisabledState(widget, guest);
 			}
 
@@ -2235,6 +2236,9 @@ struct CompanyWindow : Window
 			reinit |= this->GetWidget<NWidgetStacked>(WID_C_SELECT_MULTIPLAYER)->SetDisplayedPlane((!_networking) ? ((!local && !c->is_ai && IsInShareGroup(GetShareHome(), c->index)) ? (int)CWP_MP_C_JOIN : (int)SZSP_NONE) : (int)(local ? CWP_MP_C_PWD : CWP_MP_C_JOIN));
 
 			this->SetWidgetDisabledState(WID_C_COMPANY_JOIN, c->is_ai);
+			const StringID refusal = GetShareCommandRefusal(Commands::ShareEvict);
+			this->SetWidgetDisabledState(WID_C_EVICT, refusal != STR_NULL);
+			this->GetWidget<NWidgetCore>(WID_C_EVICT)->SetToolTip(refusal != STR_NULL ? refusal : STR_COMPANY_VIEW_EVICT_TOOLTIP);
 
 			if (reinit) {
 				this->ReInit();
@@ -2300,7 +2304,7 @@ struct CompanyWindow : Window
 			case WID_C_RELOCATE_HQ:
 			case WID_C_VIEW_INFRASTRUCTURE:
 			case WID_C_GIVE_MONEY:
-			case WID_C_FOUND_SUBSIDIARY:
+			case WID_C_GROUP_MANAGEMENT:
 			case WID_C_EVICT:
 			case WID_C_HOSTILE_TAKEOVER:
 			case WID_C_COMPANY_PASSWORD:
@@ -2315,7 +2319,7 @@ struct CompanyWindow : Window
 				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_PASSWORD).width);
 				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_JOIN).width);
 				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_SHARES_BUTTON).width);
-				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_FOUND_BUTTON).width);
+				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_GROUP_BUTTON).width);
 				size.width = std::max(size.width, GetStringBoundingBox(STR_COMPANY_VIEW_EVICT_BUTTON).width);
 				size.width += padding.width;
 				break;
@@ -2530,9 +2534,8 @@ struct CompanyWindow : Window
 				ShowCompanyShares((CompanyID)this->window_number);
 				break;
 
-			case WID_C_FOUND_SUBSIDIARY:
-				ShowQueryString({}, STR_COMPANY_VIEW_FOUND_QUERY_CAPTION, 30, this, CS_NUMERAL, {});
-				this->query_widget = WID_C_FOUND_SUBSIDIARY;
+			case WID_C_GROUP_MANAGEMENT:
+				if (this->window_number == _local_company) ShowGroupManagementWindow();
 				break;
 
 			case WID_C_EVICT:
@@ -2608,14 +2611,6 @@ struct CompanyWindow : Window
 					break;
 				}
 				Command<Commands::GiveMoney>::Post(STR_ERROR_CAN_T_GIVE_MONEY, CommandCallback::GiveMoney, money, (CompanyID)this->window_number);
-				break;
-			}
-
-			case WID_C_FOUND_SUBSIDIARY: {
-				auto value = ParseInteger<uint64_t>(*str, 10, true);
-				if (!value.has_value()) return;
-				Money capital = *value / GetCurrency().rate;
-				Command<Commands::ShareFoundSubsidiary>::Post(STR_ERROR_CAN_T_FOUND_SUBSIDIARY, capital);
 				break;
 			}
 

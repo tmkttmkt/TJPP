@@ -26,8 +26,95 @@
 #include "order_dest_func.h"
 #include "strings_func.h"
 #include "scope.h"
+#include "share_base.h"
 
 #include "table/strings.h"
+
+std::array<std::array<uint8_t, MAX_COMPANIES>, MAX_COMPANIES> _infra_agreement_types{};
+std::array<uint8_t, MAX_COMPANIES> _infra_signal_group = []() {
+	std::array<uint8_t, MAX_COMPANIES> groups{};
+	for (uint i = 0; i < MAX_COMPANIES; i++) groups[i] = static_cast<uint8_t>(i);
+	return groups;
+}();
+
+/** Fill the lookup tables from the agreements in the share state. */
+void RebuildInfraAgreements()
+{
+	for (auto &row : _infra_agreement_types) row.fill(0);
+	for (uint i = 0; i < MAX_COMPANIES; i++) _infra_signal_group[i] = static_cast<uint8_t>(i);
+
+	for (const InfraAgreement &a : _share_state.agreements) {
+		if (a.first.base() >= MAX_COMPANIES || a.second.base() >= MAX_COMPANIES) continue;
+		_infra_agreement_types[a.first.base()][a.second.base()] |= a.types;
+		_infra_agreement_types[a.second.base()][a.first.base()] |= a.types;
+
+		if (!HasBit(a.types, to_underlying(VehicleType::Train))) continue;
+		const uint8_t keep = _infra_signal_group[a.first.base()];
+		const uint8_t drop = _infra_signal_group[a.second.base()];
+		for (uint8_t &group : _infra_signal_group) {
+			if (group == drop) group = keep;
+		}
+	}
+}
+
+/** Add an agreement to the list without rebuilding the tables. */
+static void MergeInfraAgreement(std::vector<InfraAgreement> &list, CompanyID a, CompanyID b, uint8_t types)
+{
+	if (a == b || types == 0) return;
+	if (b < a) std::swap(a, b);
+	for (InfraAgreement &existing : list) {
+		if (existing.first == a && existing.second == b) {
+			existing.types |= types;
+			return;
+		}
+	}
+	list.push_back({a, b, types});
+}
+
+/**
+ * Let two companies use each other's infrastructure.
+ * @param a First company.
+ * @param b Second company.
+ * @param types Vehicle types as bits, added to those agreed before.
+ */
+void AddInfraAgreement(CompanyID a, CompanyID b, uint8_t types)
+{
+	MergeInfraAgreement(_share_state.agreements, a, b, types);
+	RebuildInfraAgreements();
+}
+
+/** Forget the agreements of a company. */
+void RemoveInfraAgreements(CompanyID company)
+{
+	if (std::erase_if(_share_state.agreements, [&](const InfraAgreement &a) { return a.first == company || a.second == company; }) != 0) {
+		RebuildInfraAgreements();
+	}
+}
+
+/**
+ * Hand the agreements of a company to the company which takes it over.
+ * @param from The company which disappears.
+ * @param to The company which gets its property.
+ */
+void InheritInfraAgreements(CompanyID from, CompanyID to)
+{
+	std::vector<InfraAgreement> result;
+	for (InfraAgreement a : _share_state.agreements) {
+		if (a.first == from) a.first = to;
+		if (a.second == from) a.second = to;
+		MergeInfraAgreement(result, a.first, a.second, a.types);
+	}
+	_share_state.agreements = std::move(result);
+	RebuildInfraAgreements();
+}
+
+/** Test whether a company has an agreement with anybody about one type of vehicle. */
+bool HasAnyInfraAgreement(VehicleType type, CompanyID company)
+{
+	return std::ranges::any_of(_share_state.agreements, [&](const InfraAgreement &a) {
+		return (a.first == company || a.second == company) && HasBit(a.types, to_underlying(type));
+	});
+}
 
 /**
  * Helper function for transferring sharing fees
@@ -170,7 +257,8 @@ static void RemoveAndSellVehicle(Vehicle *v, bool give_money)
 	}
 
 	/* take special measures for trains, but not when sharing is disabled or when the train is a free wagon chain */
-	if (IsInfrastructureSharingEnabled(VehicleType::Train) && v->type == VehicleType::Train && Train::From(v)->IsFrontEngine() && !Train::From(v)->IsVirtual()) {
+	if ((IsInfrastructureSharingEnabled(VehicleType::Train) || HasAnyInfraAgreement(VehicleType::Train, v->owner)) &&
+			v->type == VehicleType::Train && Train::From(v)->IsFrontEngine() && !Train::From(v)->IsVirtual()) {
  		DeleteVisibleTrain(Train::From(v));
 	} else {
 		delete v;
@@ -341,7 +429,7 @@ void HandleSharingCompanyDeletion(Owner owner)
 		});
 	}
 
-	if (_settings_game.vehicle.train_braking_model == TBM_REALISTIC && IsInfrastructureSharingEnabled(VehicleType::Train)) {
+	if (_settings_game.vehicle.train_braking_model == TBM_REALISTIC && (IsInfrastructureSharingEnabled(VehicleType::Train) || HasAnyInfraAgreement(VehicleType::Train, owner))) {
 		for (TileIndex t(0); t < Map::Size(); t++) {
 			switch (GetTileType(t)) {
 				case TileType::Railway:

@@ -1,5 +1,6 @@
 add_test_files(
     alternating_iterator.cpp
+    asset_transfer.cpp
     bitmath_func.cpp
     command.cpp
     cargo_income.cpp

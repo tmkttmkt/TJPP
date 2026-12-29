@@ -304,6 +304,110 @@ STR_ERROR_SHARES_INTAKE_LIMIT                                   :{WHITE}... 市�
 STR_ERROR_SHARES_GUEST                                          :{WHITE}全株を持つ親会社の人でないと、この操作はできません
 STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... この会社の全株は持っていません
 STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... これ以上会社を増やせません
+STR_ERROR_ASSET_THIRD_PARTY                                     :{WHITE}... 移る車両が第三者の会社の施設を使っています。引き継げるのは子会社だけです
+STR_ERROR_ASSET_TRAINS_COULD_COLLIDE                            :{WHITE}... 両側に列車がいる線路がつながり、正面衝突の恐れがあります。先に車庫へ入れるか信号を置いてください
+STR_ERROR_ASSET_TOO_MANY_VEHICLES                               :{WHITE}... 移す先の車両数かグループ数が上限を超えます
+STR_ERROR_ASSET_BUYER_FUNDS                                     :{WHITE}... 相手の会社は自己資金で代金を払えません
+STR_ERROR_ASSET_IN_DEBT                                         :{WHITE}... 渡した後に借入が残る資産を超えます。先に返済してください
+STR_ERROR_ASSET_DEBT                                            :{WHITE}... 移す借入は自社の借入以下で、借入の単位で指定してください
+STR_ERROR_ASSET_DEBT_LIMIT                                      :{WHITE}... 受け取る会社の借入が上限を超えます
+STR_ERROR_ASSET_RECEIVER_IN_DEBT                                :{WHITE}... 受け取る会社の借入が、その現金と受け取る車両・線路を超えます
+STR_ERROR_ASSET_NOTHING_SELECTED                                :{WHITE}... 何も選ばれていません
+STR_ERROR_ASSET_OTHER_SHAREHOLDERS                              :{WHITE}... 他に株主がいない会社だけができます(自社株3分の2以上か、株主が1社)
+STR_ERROR_ASSET_CHANGED                                         :{WHITE}... 提示された中身か市場への支払いが変わりました。出し直しが必要です
+STR_ERROR_ASSET_NO_OFFER                                        :{WHITE}... その申し出はもうありません
+STR_ERROR_ASSET_TOO_MANY_AREAS                                  :{WHITE}範囲の数が多すぎます。選択を消して大きめに囲んでください
+STR_ERROR_CAN_T_TRANSFER_ASSETS                                 :{WHITE}譲渡できません...
+STR_NEWS_ASSET_OFFER                                            :{BIG_FONT}{BLACK}{0:COMPANY}から資産譲渡の申し出が届いた。価格は{1:CURRENCY_LONG}、引き継ぐ借入は{2:CURRENCY_LONG}。「グループ経営」の「申し出」で確認できる。
+STR_NEWS_ASSET_DEBT_PURSUED                                     :{BIG_FONT}{BLACK}{0:COMPANY}は、倒産した{2:STRING}から資産を受け取っていたため、その借金のうち{1:CURRENCY_LONG}を引き継ぎました。
+STR_COMPANY_VIEW_GROUP_BUTTON                                   :{BLACK}グループ経営
+STR_COMPANY_VIEW_GROUP_TOOLTIP                                  :{BLACK}子会社の新設・一覧、分社、資産の譲渡、申し出の確認
+STR_ASSET_CAPTION                                               :{WHITE}グループ経営 - {COMPANY}
+STR_ASSET_TAB_FOUND                                             :{BLACK}新設・子会社一覧
+STR_ASSET_TAB_SPINOFF                                           :{BLACK}分社
+STR_ASSET_TAB_SPINOFF_TIP                                       :{BLACK}新しい完全子会社に移す資産と借入を選択
+STR_ASSET_TAB_TRANSFER                                          :{BLACK}譲渡
+STR_ASSET_TAB_TRANSFER_TIP                                      :{BLACK}既存の完全子会社には直接移し、ほかの会社には譲渡を申し出る
+STR_ASSET_TAB_OFFERS                                            :{BLACK}申し出
+STR_ASSET_TAB_OFFERS_TIP                                        :{BLACK}受け取った申し出、送った申し出、乗り入れ許可を確認
+STR_ASSET_FUNDS                                                 :{BLACK}出資できる額（借入・未払配当を除く）　{WHITE}{CURRENCY_LONG}
+STR_ASSET_NO_FUNDS                                              :{BLACK}出資額は出資できる額の範囲内で、0より大きい金額を指定
+STR_ASSET_CHILDREN                                              :{BLACK}子会社一覧　会社を選ぶとその会社の窓を開く
+STR_ASSET_CHILDREN_TIP                                          :{BLACK}会社の窓を開く。権限に応じて「参加」「追い出し」が可能
+STR_ASSET_NO_CHILDREN                                           :{BLACK}子会社なし
+STR_ASSET_CHILD                                                 :{WHITE}{COMPANY} {COMPANY_NUM}　{BLACK}親会社　{WHITE}{COMPANY}
+STR_ASSET_SELECT_DEST                                           :{BLACK}譲渡先を選択
+STR_ASSET_NO_DEST                                               :{BLACK}譲渡先となる会社が存在しない
+STR_ASSET_NO_TRADE                                              :{BLACK}送金が無効なため、完全子会社にのみ譲渡できる
+STR_ASSET_NO_LOAN                                               :{BLACK}移せる借入がない
+STR_ASSET_SELECT_OFFER                                          :{BLACK}申し出を選ぶと、対象の資産と借入を表示
+STR_ASSET_INCOMING_TIP                                          :{BLACK}受け取った申し出を選ぶと承諾・拒否が可能
+STR_ASSET_OUTGOING_TIP                                          :{BLACK}自社が送った申し出を選ぶと取り下げが可能
+STR_NETWORK_CLIENT_LIST_FROM_PARENT                             :【親から #{NUM}】
+STR_ASSET_DEPT_STOPS                                            :バス・トラック停
+STR_ASSET_STOPS_TOOLTIP                                         :{BLACK}通り抜け型の路面は「道路」で別に指定。行き止まり型は構内の道路ごと移る。軌道のある停留場は「路面電車」で指定。
+STR_ASSET_DEPT_RAIL                                             :鉄道
+STR_ASSET_DEPT_TRAM                                             :路面電車
+STR_ASSET_DEPT_ROAD                                             :道路
+STR_ASSET_DEPT_WATER                                            :水運
+STR_ASSET_DEPT_AIR                                              :航空
+STR_ASSET_DEPT_OTHER                                            :その他
+STR_ASSET_DEPT_LABEL                                            :{BLACK}{STRING}
+STR_ASSET_LAND_NONE                                             :{BLACK}土地: 渡さない
+STR_ASSET_LAND_SOME                                             :{BLACK}土地: 範囲
+STR_ASSET_LAND_ALL                                              :{BLACK}土地: 全部
+STR_ASSET_LAND_TOOLTIP                                          :{BLACK}この部門の土地と施設を渡す範囲: 渡さない / ドラッグした範囲 / 全部
+STR_ASSET_ADD                                                   :{BLACK}範囲を足す
+STR_ASSET_ADD_TOOLTIP                                           :{BLACK}地図をドラッグして範囲を足します
+STR_ASSET_SUBTRACT                                              :{BLACK}範囲を引く
+STR_ASSET_SUBTRACT_TOOLTIP                                      :{BLACK}地図をドラッグして範囲を引きます
+STR_ASSET_VEHICLES_NONE                                         :{BLACK}車両: 渡さない
+STR_ASSET_VEHICLES_SOME                                         :{BLACK}車両: グループ指定
+STR_ASSET_VEHICLES_ALL                                          :{BLACK}車両: 全部
+STR_ASSET_VEHICLES_TOOLTIP                                      :{BLACK}この部門の車両: 渡さない / グループ指定 / 全部
+STR_ASSET_GROUPS                                                :{BLACK}グループ...
+STR_ASSET_GROUPS_TOOLTIP                                        :{BLACK}車両を「グループ指定」にしてから選択。下位のグループも一緒に移る
+STR_ASSET_UNGROUPED                                             :未分類の車両
+STR_ASSET_DEST_NEW                                              :{BLACK}移す先: 新しい子会社
+STR_ASSET_DEST_COMPANY                                          :{BLACK}移す先: {COMPANY}
+STR_ASSET_DEST_TOOLTIP                                          :{BLACK}移す先を選びます
+STR_ASSET_AMOUNT_CAPITAL                                        :{BLACK}出資額: {CURRENCY_LONG}
+STR_ASSET_AMOUNT_PRICE                                          :{BLACK}価格: {CURRENCY_LONG}
+STR_ASSET_AMOUNT_TOOLTIP                                        :{BLACK}新しい子会社への出資額、または相手が払う代金
+STR_ASSET_QUERY_AMOUNT                                          :{WHITE}金額
+STR_ASSET_AMOUNT_DEBT                                           :{BLACK}移す借入: {CURRENCY_LONG}
+STR_ASSET_DEBT_TOOLTIP                                          :{BLACK}受け取る会社が引き継ぐ借入。その分だけ資産は安く数えます
+STR_ASSET_QUERY_DEBT                                            :{WHITE}移す借入額
+STR_ASSET_DO_SPINOFF                                            :{BLACK}分社する
+STR_ASSET_DO_TRANSFER                                           :{BLACK}移す
+STR_ASSET_DO_OFFER                                              :{BLACK}申し出る
+STR_ASSET_DO_TOOLTIP                                            :{BLACK}実行します。元には戻せません
+STR_ASSET_CLEAR                                                 :{BLACK}選択を消す
+STR_ASSET_CLEAR_TOOLTIP                                         :{BLACK}選択をすべて消します
+STR_ASSET_CONFIRM                                               :{WHITE}{0:COMMA}タイル、駅{1:COMMA}、車両{2:COMMA}を借入{3:CURRENCY_LONG}と共に移しますか。{}元には戻せません。{}5年以内に自社が倒産すると、相手に借金が引き継がれることがあります。
+STR_ASSET_ACCEPT                                                :{BLACK}承諾
+STR_ASSET_REJECT                                                :{BLACK}拒否
+STR_ASSET_CANCEL                                                :{BLACK}取り下げる
+STR_ASSET_CONFIRM_ACCEPT                                        :{WHITE}{0:COMPANY}のこの資産を{1:CURRENCY_LONG}、借入{2:CURRENCY_LONG}付きで引き受けますか。{}5年以内に相手が倒産すると、借金を引き継ぐことがあります。
+STR_ASSET_SUMMARY_COUNTS                                        :{BLACK}移るもの: {WHITE}{COMMA}{BLACK}タイル、駅{WHITE}{COMMA}{BLACK}、車両{WHITE}{COMMA}
+STR_ASSET_SUMMARY_VALUE                                         :{BLACK}資産価値: {WHITE}{CURRENCY_LONG}{BLACK}  市場への支払い: 渡す側{WHITE}{CURRENCY_LONG}{BLACK}、受ける側{WHITE}{CURRENCY_LONG}
+STR_ASSET_SUMMARY_DEBT                                          :{BLACK}移す借入: {WHITE}{CURRENCY_LONG}{BLACK}(資産価値から差し引く)
+STR_ASSET_SUMMARY_STATION                                       :{BLACK}{STATION}: {STRING}の選択で決まり、{STRING}
+STR_ASSET_SUMMARY_WAYPOINT                                      :{BLACK}{WAYPOINT}: {STRING}の選択で決まり、{STRING}
+STR_ASSET_STATION_MOVES                                         :移る
+STR_ASSET_STATION_MOVES_ALL                                     :他の部分も一緒に移る
+STR_ASSET_STATION_STAYS                                         :{ORANGE}残る
+STR_ASSET_SUMMARY_MORE                                          :{BLACK}... ほか駅{COMMA}
+STR_ASSET_SUMMARY_AGREEMENT                                     :{BLACK}自動で付く乗り入れ許可: {COMPANY}と{COMPANY} ({STRING})
+STR_ASSET_SUMMARY_AGREEMENT_NEW                                 :{BLACK}自動で付く乗り入れ許可: 新子会社と{COMPANY} ({STRING})
+STR_ASSET_SUMMARY_REFUSED                                       :{RED}{STRING}
+STR_ASSET_LIST_OFFER                                            :{BLACK}申し出{0:NUM}: {1:COMPANY}から{2:COMPANY}へ {3:CURRENCY_LONG} 借入{4:CURRENCY_LONG}
+STR_ASSET_LIST_AGREEMENT                                        :{BLACK}乗り入れ許可: {COMPANY}と{COMPANY} ({STRING})
+STR_ASSET_LIST_EMPTY                                            :{BLACK}申し出も乗り入れ許可もありません
+STR_ASSET_TYPE_RAIL                                             :鉄道
+STR_ASSET_TYPE_ROAD                                             :道路と路面電車
+STR_ASSET_TYPE_WATER                                            :水運
+STR_ASSET_TYPE_AIR                                              :航空
 STR_SHARES_VALUATION                                            :{BLACK}市場の評価額: {WHITE}{CURRENCY_LONG}{BLACK}　予想年間利益: {WHITE}{CURRENCY_LONG}
 STR_SHARES_ISSUE_PRICE                                          :{BLACK}{COMMA}株の増資で得る額: {WHITE}{CURRENCY_LONG}
 STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}親会社が承認した増資の残り: {WHITE}{COMMA}{BLACK}株
@@ -328,8 +432,8 @@ STR_ERROR_SHARES_MARKET_PART                                    :{WHITE}この�
 STR_ERROR_SHARES_NO_VOTE_NEEDED                                 :{WHITE}... この会社は承認なしで送金できます
 STR_ERROR_CAN_T_FOUND_SUBSIDIARY                                :{WHITE}子会社を設立できません...
 STR_ERROR_CAN_T_EVICT                                           :{WHITE}追い出せません...
-STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}子会社を設立
-STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}全株をこの会社が持つ新しい会社を作ります
+STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}子会社を設立…
+STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}出資額を入力して完全子会社を新設。土地や車両は移さない
 STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}子会社への出資額
 STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}追い出し
 STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}全株を持つこの子会社の人を観戦へ移します

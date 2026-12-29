@@ -374,6 +374,7 @@ struct CompanySharesWindow : public Window {
 
 	void OnPaint() override
 	{
+		const SharePropertyScope property;
 		this->vscroll->SetCount(this->GetHolders().size());
 		this->UpdateButtons();
 		this->DrawWidgets();
@@ -828,6 +829,7 @@ struct ShareMarketWindow : public Window {
 
 	void OnPaint() override
 	{
+		const SharePropertyScope property;
 		this->vscroll->SetCount(Company::GetNumItems());
 		this->DrawWidgets();
 	}
@@ -1067,6 +1069,7 @@ struct ShareOffersWindow : public Window {
 
 	void OnPaint() override
 	{
+		const SharePropertyScope property;
 		this->vscroll->SetCount(std::max<size_t>(CountEntries(), 1));
 		this->UpdateButtons();
 		this->DrawWidgets();
@@ -1305,12 +1308,27 @@ void AddShareMoneySentNews(const ShareMoneyRequest &request)
 			NewsType::CompanyInfo, NewsStyle::Normal, {});
 }
 
+/**
+ * Tell everybody that a company takes over part of the debt of a bankrupt one.
+ * @param bankrupt The bankrupt company, which is about to be removed.
+ * @param receiver The company which takes it over.
+ * @param amount The loan it gets.
+ */
+void AddDebtPursuedNews(const Company *bankrupt, CompanyID receiver, Money amount)
+{
+	/* The name is stored as text, as the company will be gone. */
+	const std::string name = bankrupt->name.empty() ? GetString(STR_COMPANY_NAME, bankrupt->index) : bankrupt->name;
+	AddNewsItem(GetEncodedString(STR_NEWS_ASSET_DEBT_PURSUED, receiver, amount, name),
+			NewsType::CompanyInfo, NewsStyle::Normal, {});
+}
+
 /** Refresh the share windows after the share data has changed. */
 void InvalidateShareWindows()
 {
 	InvalidateWindowClassesData(WindowClass::CompanyShares);
 	InvalidateWindowClassesData(WindowClass::ShareMarket);
 	InvalidateWindowClassesData(WindowClass::ShareOffers);
+	InvalidateWindowClassesData(WindowClass::AssetTransfer);
 }
 
 /** Close all share windows, when share trading is switched off. */
@@ -1319,4 +1337,5 @@ void CloseShareWindows()
 	CloseWindowByClass(WindowClass::CompanyShares);
 	CloseWindowByClass(WindowClass::ShareMarket);
 	CloseWindowByClass(WindowClass::ShareOffers);
+	CloseWindowByClass(WindowClass::AssetTransfer);
 }

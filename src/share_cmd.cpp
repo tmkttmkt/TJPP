@@ -79,6 +79,7 @@ static bool IsGivingAwayProperty(CompanyID seller, CompanyID target, uint32_t sh
  */
 CommandCost CmdShareOfferCreate(DoCommandFlags flags, CompanyID buyer, CompanyID target, uint32_t shares, Money price)
 {
+	const SharePropertyScope property;
 	const Company *seller = GetShareTrader();
 	const Company *t = Company::GetIfValid(target);
 	if (seller == nullptr || t == nullptr || !Company::IsValidID(buyer) || buyer == seller->index) return CMD_ERROR;
@@ -114,6 +115,7 @@ CommandCost CmdShareOfferCreate(DoCommandFlags flags, CompanyID buyer, CompanyID
  */
 CommandCost CmdShareOfferRespond(DoCommandFlags flags, ShareOfferID id, ShareOfferAction action, Money max_total)
 {
+	const SharePropertyScope property;
 	const Company *actor = GetShareTrader();
 	if (actor == nullptr || action >= ShareOfferAction::End) return CMD_ERROR;
 
@@ -190,6 +192,7 @@ CommandCost CmdShareOfferRespond(DoCommandFlags flags, ShareOfferID id, ShareOff
  */
 CommandCost CmdSharePublish(DoCommandFlags flags, uint32_t shares, Money min_total)
 {
+	const SharePropertyScope property;
 	Company *c = GetShareTrader();
 	if (c == nullptr || shares > SHARES_MAX_ISSUED) return CMD_ERROR;
 	/* A private company whose shares reached the market can start trading without selling more. */
@@ -231,6 +234,7 @@ CommandCost CmdSharePublish(DoCommandFlags flags, uint32_t shares, Money min_tot
  */
 CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy, uint32_t shares, Money limit)
 {
+	const SharePropertyScope property;
 	const Company *actor = GetShareTrader();
 	Company *t = Company::GetIfValid(target);
 	if (actor == nullptr || t == nullptr || shares == 0 || shares > SHARES_MAX_ISSUED) return CMD_ERROR;
@@ -280,6 +284,7 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
  */
 CommandCost CmdShareTenderCreate(DoCommandFlags flags, CompanyID target, Money price, bool go_private)
 {
+	const SharePropertyScope property;
 	const Company *actor = GetShareTrader();
 	const Company *t = Company::GetIfValid(target);
 	if (actor == nullptr || t == nullptr || price <= 0 || price > Money{SHARE_MAX_TENDER_PRICE}) return CMD_ERROR;
@@ -326,6 +331,7 @@ CommandCost CmdShareTenderCreate(DoCommandFlags flags, CompanyID target, Money p
  */
 CommandCost CmdShareTenderRespond(DoCommandFlags flags, ShareOfferID id, ShareTenderAction action, uint32_t shares)
 {
+	const SharePropertyScope property;
 	const Company *actor = GetShareTrader();
 	if (actor == nullptr || action >= ShareTenderAction::End) return CMD_ERROR;
 
@@ -389,6 +395,7 @@ CommandCost CmdShareTenderRespond(DoCommandFlags flags, ShareOfferID id, ShareTe
  */
 CommandCost CmdShareIssue(DoCommandFlags flags, uint32_t shares, Money min_total)
 {
+	const SharePropertyScope property;
 	Company *c = GetShareTrader();
 	if (c == nullptr || shares == 0) return CMD_ERROR;
 	if (!c->shares_public) return CommandCost(STR_ERROR_SHARES_NOT_PUBLIC);
@@ -595,26 +602,35 @@ CommandCost CmdShareFoundSubsidiary(DoCommandFlags flags, Money capital)
 	if (!Company::CanAllocateItem()) return CommandCost(STR_ERROR_SHARES_TOO_MANY_COMPANIES);
 	if (capital > GetShareFunds(parent->index)) return CommandCost(STR_ERROR_SHARES_OWN_FUNDS);
 
-	if (flags.Test(DoCommandFlag::Execute)) {
-		const CompanyID owner = parent->index;
-		Company *c = DoStartupNewCompany(DSNC_NONE);
-		assert(c != nullptr);
-		/* Instead of the loan every new company starts with. */
-		c->money = capital;
-		c->current_loan = 0;
-		c->settings = Company::Get(owner)->settings;
-		TransferShares(c, c->index, owner, c->shares.Issued());
-
-		if (_network_server) {
-			NetworkAdminCompanyNew(c);
-			NetworkServerNewCompany(c, nullptr);
-			/* Keep strangers out, the players of the parent company need no password. */
-			NetworkServerInheritCompanyPassword(owner, c->index);
-		}
-		InvalidateWindowData(WindowClass::CompanyLeague, 0, 0);
-		InvalidateShareWindows();
-	}
+	if (flags.Test(DoCommandFlag::Execute)) FoundShareSubsidiary(parent->index, capital);
 	return CommandCost(ExpensesType::Other, capital);
+}
+
+/**
+ * Found a new company which is wholly owned by another one. The capital is not taken from the parent here.
+ * @param owner The parent company.
+ * @param capital Money the new company starts with, without any loan.
+ * @return The new company.
+ */
+Company *FoundShareSubsidiary(CompanyID owner, Money capital)
+{
+	Company *c = DoStartupNewCompany(DSNC_NONE);
+	assert(c != nullptr);
+	/* Instead of the loan every new company starts with. */
+	c->money = capital;
+	c->current_loan = 0;
+	c->settings = Company::Get(owner)->settings;
+	TransferShares(c, c->index, owner, c->shares.Issued());
+
+	if (_network_server) {
+		NetworkAdminCompanyNew(c);
+		NetworkServerNewCompany(c, nullptr);
+		/* Keep strangers out, the players of the parent company need no password. */
+		NetworkServerInheritCompanyPassword(owner, c->index);
+	}
+	InvalidateWindowData(WindowClass::CompanyLeague, 0, 0);
+	InvalidateShareWindows();
+	return c;
 }
 
 /**

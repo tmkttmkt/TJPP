@@ -2573,7 +2573,8 @@ public:
 
 		/* Hide the widgets that we will not use in this window
 		 * Some windows contains actions only fit for the owner */
-		bool show_buttons = this->owner == _local_company || (_local_company != CompanyID::Invalid() && IsInfrastructureSharingEnabled(this->vli.vtype));
+		bool show_buttons = this->owner == _local_company || (_local_company != CompanyID::Invalid() &&
+				(IsInfrastructureSharingEnabled(this->vli.vtype) || HasInfraAgreement(this->vli.vtype, _local_company, this->owner)));
 		int plane_to_show = show_buttons ? BP_SHOW_BUTTONS : BP_HIDE_BUTTONS;
 		NWidgetStacked *nwi = this->GetWidget<NWidgetStacked>(WID_VL_HIDE_BUTTONS);
 		if (plane_to_show != nwi->shown_plane) {

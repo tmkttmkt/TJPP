@@ -53,12 +53,45 @@ struct ShareMoneyRequest {
 	std::vector<CompanyID> approved; ///< Shareholders which agreed.
 };
 
+/** Two companies which may use each other's infrastructure, see infrastructure_func.h. */
+struct InfraAgreement {
+	CompanyID first{};  ///< The company with the lower number.
+	CompanyID second{}; ///< The other company.
+	uint8_t types = 0;  ///< Vehicle types as bits.
+};
+
+/** A company offering part of its property to another company, see asset_transfer.h. */
+struct AssetOffer {
+	ShareOfferID id = 0;              ///< Identifier used to answer the offer.
+	CompanyID seller{};               ///< Company which gives the property.
+	CompanyID buyer{};                ///< Company which may accept.
+	Money price = 0;                  ///< Price for all of it.
+	Money max_payment = 0;            ///< Most the seller pays to the market, which is what it was when the offer was made.
+	uint64_t signature = 0;           ///< What was offered, so that the offer cannot be emptied afterwards.
+	std::vector<uint8_t> selection;   ///< The selected property, as sent with the command.
+	Money debt = 0;                   ///< Loan of the seller which the buyer takes over.
+};
+
+/**
+ * What property a company got from another one. When the giver goes bankrupt the receiver takes over its debt, up to this, see
+ * #PursueBankruptDebt.
+ */
+struct AssetReceipt {
+	CompanyID giver{};    ///< Company the property came from.
+	CompanyID receiver{}; ///< Company which got it.
+	Money amount = 0;     ///< Worth of the property, less what was paid and the loan which came along.
+	int32_t date = 0;     ///< Economy date of the transfer.
+};
+
 /** All share trading state which does not belong to a single company. */
 struct ShareState {
 	ShareOfferID next_id = 1;       ///< Identifier for the next offer.
 	std::vector<ShareOffer> offers; ///< Open bilateral offers.
 	std::vector<ShareTender> tenders; ///< Open tender offers.
 	std::vector<ShareMoneyRequest> money_requests; ///< Money transfers waiting for the shareholders.
+	std::vector<InfraAgreement> agreements; ///< Companies which use each other's infrastructure.
+	std::vector<AssetOffer> asset_offers;   ///< Property offered to other companies.
+	std::vector<AssetReceipt> asset_receipts; ///< Who got what from whom, for bankruptcies.
 	Money market_cash = 0;          ///< Money of the investors of the stock market.
 	bool market_seeded = false;     ///< Whether the market got its starting money.
 	int32_t wave = 0;               ///< Mood of the whole stock market, in thousandths around 0.

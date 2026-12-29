@@ -61,6 +61,7 @@
  */
 
 #include "stdafx.h"
+#include "asset_transfer_gui.h"
 #include "company_colour.h"
 #include "clear_map.h"
 #include "tree_map.h"
@@ -1678,6 +1679,13 @@ const TraceRestrictProgram *_viewport_highlight_tracerestrict_program; ///< Curr
  */
 static TileHighlightType GetTileHighlightType(TileIndex t)
 {
+	switch (GetAssetTransferHighlight(t)) {
+		case AssetHighlight::Moves: return TileHighlightType::LightBlue;
+		case AssetHighlight::Along: return TileHighlightType::Blue;
+		case AssetHighlight::Stays: return TileHighlightType::Red;
+		case AssetHighlight::None: break;
+	}
+
 	if (_viewport_highlight_station != nullptr) {
 		if (IsTileType(t, TileType::Station) && GetStationIndex(t) == _viewport_highlight_station->index) return TileHighlightType::LightBlue;
 		if (_viewport_highlight_station->TileIsInCatchment(t)) return TileHighlightType::Blue;

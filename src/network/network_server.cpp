@@ -406,6 +406,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendClientInfo(NetworkClientIn
 		p->Send_uint32(to_underlying(ci->client_id));
 		p->Send_uint8 (ci->client_playas);
 		p->Send_string(ci->client_name);
+		p->Send_uint8(ci->share_home);
 		//p->Send_string(ci->public_key);
 
 		this->SendPacket(std::move(p));
@@ -1098,6 +1099,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientIdentify(Packet &
 	ci->join_frame = _frame_counter;
 	ci->client_name = std::move(client_name);
 	ci->client_playas = playas;
+	ci->UpdateShareHome(playas);
 	ci->public_key = this->peer_public_key;
 	Debug(desync, 1, "client: {}; client: {:02x}; company: {:02x}", debug_date_dumper().HexDate(), ci->index, ci->client_playas);
 
@@ -1361,7 +1363,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientCommand(Packet &p
 	const char *refusal = nullptr;
 	if (Company::IsValidID(cp.company) && IsShareCommandRefused(cmd, GetClientShareHome(ci), cp.company)) {
 		refusal = "your company does not hold enough of the shares for this";
-	} else if (cmd == Commands::ShareFoundSubsidiary && Company::GetNumItems() >= _settings_client.network.max_companies) {
+	} else if ((cmd == Commands::ShareFoundSubsidiary || cmd == Commands::AssetSpinoff) && Company::GetNumItems() >= _settings_client.network.max_companies) {
 		refusal = "cannot create new company, server full";
 	}
 	if (refusal != nullptr) {
@@ -2142,11 +2144,8 @@ void NetworkServer_Tick(bool send_frame)
 	for (NetworkClientInfo *ci : NetworkClientInfo::Iterate()) {
 		if (ci->share_evict) {
 			ci->share_evict = false;
-			ci->share_access = false;
 			ci->share_dropped = ci->client_playas;
 			NetworkServerDoMove(ci->client_id, COMPANY_SPECTATOR);
-			/* The move notes the company which is left as the home, which is what the player lost. */
-			ci->share_home = CompanyID::Invalid();
 			continue;
 		}
 		if (!ci->share_access || IsInShareGroup(ci->share_home, ci->client_playas)) continue;
@@ -2458,6 +2457,7 @@ void NetworkServerForgetShareHome(CompanyID company)
 		if (ci->share_home == company) {
 			ci->share_home = CompanyID::Invalid();
 			ci->share_access = false;
+			NetworkUpdateClientInfo(ci->client_id);
 		}
 		if (ci->share_dropped == company) ci->share_dropped = CompanyID::Invalid();
 	}
@@ -2475,7 +2475,11 @@ void NetworkServerEvictShareHome(CompanyID company)
 		if (GetClientShareHome(ci) != company) continue;
 		ci->share_home = CompanyID::Invalid();
 		ci->share_access = false;
-		if (IsInShareGroup(company, ci->client_playas)) ci->share_evict = true;
+		if (IsInShareGroup(company, ci->client_playas)) {
+			ci->share_evict = true;
+		} else {
+			NetworkUpdateClientInfo(ci->client_id);
+		}
 	}
 
 	/* Also without anyone to remove, as players who have left know the old password. */
@@ -2510,11 +2514,10 @@ void NetworkServerDoMove(ClientID client_id, CompanyID company_id)
 	if (ci->client_playas == company_id) return;
 
 	const CompanyID old_company = ci->client_playas;
-	if (!Company::IsValidID(ci->share_home)) ci->share_home = Company::IsValidID(old_company) ? old_company : CompanyID::Invalid();
 	/* Moves inside a corporate group are not announced. */
-	const bool group_move = IsInShareGroup(ci->share_home, old_company) && IsInShareGroup(ci->share_home, company_id);
-	if (Company::IsValidID(company_id) && !IsInShareGroup(ci->share_home, company_id)) ci->share_home = company_id;
-	ci->share_access = company_id != COMPANY_SPECTATOR && company_id != ci->share_home;
+	const CompanyID home = GetClientShareHome(ci);
+	const bool group_move = IsInShareGroup(home, old_company) && IsInShareGroup(home, company_id);
+	ci->UpdateShareHome(company_id);
 
 	ci->client_playas = company_id;
 

@@ -28,6 +28,32 @@ inline bool IsInfrastructureSharingEnabled(VehicleType vt)
 	return _settings_game.economy.infrastructure_sharing[to_underlying(vt)];
 }
 
+/*
+ * Agreements between two companies to use each other's infrastructure, see #InfraAgreement. These are derived from the
+ * list in the share state by #RebuildInfraAgreements, and are kept as tables as the path finders ask all the time.
+ */
+extern std::array<std::array<uint8_t, MAX_COMPANIES>, MAX_COMPANIES> _infra_agreement_types; ///< Vehicle types as bits.
+extern std::array<uint8_t, MAX_COMPANIES> _infra_signal_group; ///< Companies joined by rail agreements have the same value.
+
+void RebuildInfraAgreements();
+void AddInfraAgreement(CompanyID a, CompanyID b, uint8_t types);
+void RemoveInfraAgreements(CompanyID company);
+void InheritInfraAgreements(CompanyID from, CompanyID to);
+bool HasAnyInfraAgreement(VehicleType type, CompanyID company);
+
+/**
+ * Test whether two companies agreed that vehicles of one type may use each other's infrastructure.
+ * @param type Type of vehicle.
+ * @param a First company.
+ * @param b Second company.
+ * @return True if there is such an agreement. False for owners which are not companies.
+ */
+inline bool HasInfraAgreement(VehicleType type, Owner a, Owner b)
+{
+	if (a.base() >= MAX_COMPANIES || b.base() >= MAX_COMPANIES || to_underlying(type) >= 8) return false;
+	return HasBit(_infra_agreement_types[a.base()][b.base()], to_underlying(type));
+}
+
 /**
  * Check whether a vehicle of a given owner and type can use the infrastrucutre of a given company.
  * @param type        Type of vehicle we are talking about.
@@ -37,7 +63,7 @@ inline bool IsInfrastructureSharingEnabled(VehicleType vt)
  */
 inline bool IsInfraUsageAllowed(VehicleType type, Owner veh_owner, Owner infra_owner)
 {
-	return infra_owner == veh_owner || infra_owner == OWNER_NONE || IsInfrastructureSharingEnabled(type);
+	return infra_owner == veh_owner || infra_owner == OWNER_NONE || IsInfrastructureSharingEnabled(type) || HasInfraAgreement(type, veh_owner, infra_owner);
 }
 
 /**
@@ -64,7 +90,7 @@ inline bool IsInfraTileUsageAllowed(VehicleType type, Owner veh_owner, TileIndex
  */
 inline CommandCost CheckInfraUsageAllowed(VehicleType type, Owner infra_owner, TileIndex tile = {})
 {
-	if (infra_owner == OWNER_NONE || IsInfrastructureSharingEnabled(type)) return CommandCost();
+	if (infra_owner == OWNER_NONE || IsInfrastructureSharingEnabled(type) || HasInfraAgreement(type, _current_company, infra_owner)) return CommandCost();
 	return CheckOwnership(infra_owner, tile);
 }
 
@@ -96,14 +122,16 @@ inline CommandCost CheckVehicleControlAllowed(const Vehicle *v)
 /**
  * Do signal states propagate from the tracks of one owner to the other?
  * @note This function should be consistent, so if it returns true for (a, b) and (b, c),
- * it should also return true for (a, c).
+ * it should also return true for (a, c). Agreements between two companies are not, so signals go by the groups of
+ * companies which agreements join.
  * @param o1 First track owner.
  * @param o2 Second track owner.
  * @return   True if tracks of the two owners are part of the same signal block.
  */
 inline bool IsOneSignalBlock(Owner o1, Owner o2)
 {
-	return o1 == o2 || IsInfrastructureSharingEnabled(VehicleType::Train);
+	if (o1 == o2 || IsInfrastructureSharingEnabled(VehicleType::Train)) return true;
+	return o1.base() < MAX_COMPANIES && o2.base() < MAX_COMPANIES && _infra_signal_group[o1.base()] == _infra_signal_group[o2.base()];
 }
 
 #endif /* INFRASTRUCTURE_FUNC_H */

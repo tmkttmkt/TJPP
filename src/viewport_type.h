@@ -189,6 +189,7 @@ enum ViewportDragDropSelectionProcess : uint8_t {
 	DDSP_DRAW_PLANLINE,        ///< Draw a line for a plan
 	DDSP_BUY_LAND,             ///< Purchase land
 	DDSP_BUILD_OBJECT,         ///< Build an object
+	DDSP_SELECT_ASSET,         ///< Select property to move to another company
 	DDSP_PLACE_HOUSE,          ///< Place a house
 
 	/* Rail specific actions */

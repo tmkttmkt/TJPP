@@ -157,6 +157,7 @@ void SetLocalCompany(CompanyID new_company)
 
 	if (switching_company) {
 		InvalidateWindowClassesData(WindowClass::Company);
+		InvalidateWindowClassesData(WindowClass::AssetTransfer);
 		InvalidateWindowClassesData(WindowClass::VehicleView);
 		/* Close any construction windows... */
 		CloseConstructionWindows();
@@ -1110,6 +1111,9 @@ CommandCost CmdCompanyCtrl(DoCommandFlags flags, CompanyCtrlAction cca, CompanyI
 			auto cni = std::make_unique<CompanyNewsInformation>(STR_NEWS_COMPANY_BANKRUPT_TITLE, c);
 			EncodedString headline = GetEncodedString(STR_NEWS_COMPANY_BANKRUPT_DESCRIPTION, cni->company_name);
 			AddCompanyNewsItem(std::move(headline), std::move(cni));
+
+			/* Before the money of the company is touched. */
+			if (reason == CompanyRemoveReason::Bankrupt) PursueBankruptDebt(c, 0);
 
 			/* Remove the company */
 			ChangeOwnershipOfCompanyItems(c->index, INVALID_OWNER);

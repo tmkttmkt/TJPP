@@ -67,6 +67,12 @@ add_files(
     animated_tile.h
     animated_tile_func.h
     articulated_vehicles.cpp
+    asset_transfer.cpp
+    asset_transfer.h
+    asset_transfer_cmd.h
+    asset_transfer_gui.cpp
+    asset_transfer_gui.h
+    asset_transfer_type.h
     articulated_vehicles.h
     autoreplace.cpp
     autoreplace_base.h

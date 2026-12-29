@@ -2611,6 +2611,110 @@ STR_ERROR_SHARES_INTAKE_LIMIT                                   :{WHITE}... the 
 STR_ERROR_SHARES_GUEST                                          :{WHITE}Only a parent company holding every share may do this
 STR_ERROR_SHARES_NO_CONTROL                                     :{WHITE}... you do not hold every share of this company
 STR_ERROR_SHARES_TOO_MANY_COMPANIES                             :{WHITE}... there can be no more companies
+STR_ERROR_ASSET_THIRD_PARTY                                     :{WHITE}... vehicles which move use the property of a third company, which only a subsidiary may take over
+STR_ERROR_ASSET_TRAINS_COULD_COLLIDE                            :{WHITE}... this would join track with trains on both sides, which could meet head on. Stop them in depots or add signals first
+STR_ERROR_ASSET_TOO_MANY_VEHICLES                               :{WHITE}... the other company cannot have that many vehicles or groups
+STR_ERROR_ASSET_BUYER_FUNDS                                     :{WHITE}... the other company cannot pay the price from its own money
+STR_ERROR_ASSET_IN_DEBT                                         :{WHITE}... your loan would be larger than what you keep. Repay it first
+STR_ERROR_ASSET_DEBT                                            :{WHITE}... the loan moved must be at most your loan, in the steps in which loans are taken
+STR_ERROR_ASSET_DEBT_LIMIT                                      :{WHITE}... the loan of the other company would be larger than its limit
+STR_ERROR_ASSET_RECEIVER_IN_DEBT                                :{WHITE}... the loan of the other company would be larger than its money and the vehicles and track it gets
+STR_ERROR_ASSET_NOTHING_SELECTED                                :{WHITE}... nothing is selected
+STR_ERROR_ASSET_OTHER_SHAREHOLDERS                              :{WHITE}... this needs a company without other shareholders (two thirds of its own shares, or one owner)
+STR_ERROR_ASSET_CHANGED                                         :{WHITE}... what was offered or the payment to the stock market has changed. A new offer is needed
+STR_ERROR_ASSET_NO_OFFER                                        :{WHITE}... the offer no longer exists
+STR_ERROR_ASSET_TOO_MANY_AREAS                                  :{WHITE}Too many areas. Clear the selection and use larger ones
+STR_ERROR_CAN_T_TRANSFER_ASSETS                                 :{WHITE}Can't hand over property...
+STR_NEWS_ASSET_OFFER                                            :{BIG_FONT}{BLACK}{COMPANY} offers you part of its property for {CURRENCY_LONG}, with {CURRENCY_LONG} of its loan. See Offers in Group management.
+STR_NEWS_ASSET_DEBT_PURSUED                                     :{BIG_FONT}{BLACK}{COMPANY} takes over {CURRENCY_LONG} of the debt of the bankrupt {RAW_STRING}, whose property it got.
+STR_COMPANY_VIEW_GROUP_BUTTON                                   :{BLACK}Group management
+STR_COMPANY_VIEW_GROUP_TOOLTIP                                  :{BLACK}Manage subsidiaries, spin off operations, transfer assets or review offers
+STR_ASSET_CAPTION                                               :{WHITE}Group management - {COMPANY}
+STR_ASSET_TAB_FOUND                                             :{BLACK}New / subsidiaries
+STR_ASSET_TAB_SPINOFF                                           :{BLACK}Spin off
+STR_ASSET_TAB_SPINOFF_TIP                                       :{BLACK}Select assets and a loan to move to a new wholly owned subsidiary
+STR_ASSET_TAB_TRANSFER                                          :{BLACK}Transfer
+STR_ASSET_TAB_TRANSFER_TIP                                      :{BLACK}Move assets directly to a wholly owned subsidiary or make an offer to another company
+STR_ASSET_TAB_OFFERS                                            :{BLACK}Offers
+STR_ASSET_TAB_OFFERS_TIP                                        :{BLACK}Review incoming and outgoing asset offers and access agreements
+STR_ASSET_FUNDS                                                 :{BLACK}Available capital (excluding loans and unpaid dividends): {WHITE}{CURRENCY_LONG}
+STR_ASSET_NO_FUNDS                                              :{BLACK}Enter a positive amount within the available capital
+STR_ASSET_CHILDREN                                              :{BLACK}Subsidiaries - select a company to open its window
+STR_ASSET_CHILDREN_TIP                                          :{BLACK}Open the company window to join or remove players where permitted
+STR_ASSET_NO_CHILDREN                                           :{BLACK}No subsidiaries
+STR_ASSET_CHILD                                                 :{WHITE}{COMPANY} {COMPANY_NUM}  {BLACK}Parent: {WHITE}{COMPANY}
+STR_ASSET_SELECT_DEST                                           :{BLACK}Select a company
+STR_ASSET_NO_DEST                                               :{BLACK}There is no other company to receive assets
+STR_ASSET_NO_TRADE                                              :{BLACK}Giving money is off. Only wholly owned subsidiaries can receive assets
+STR_ASSET_NO_LOAN                                               :{BLACK}There is no loan to move
+STR_ASSET_SELECT_OFFER                                          :{BLACK}Select an offer to see the assets and loan involved
+STR_ASSET_INCOMING_TIP                                          :{BLACK}Select an incoming offer to accept or reject it
+STR_ASSET_OUTGOING_TIP                                          :{BLACK}Select an outgoing offer to withdraw it
+STR_NETWORK_CLIENT_LIST_FROM_PARENT                             :[From parent #{NUM}]
+STR_ASSET_DEPT_STOPS                                            :Bus/truck stops
+STR_ASSET_STOPS_TOOLTIP                                         :{BLACK}Drive-through stops move separately from the road. Bay stops include their road. Stops with tram tracks belong to Tramway.
+STR_ASSET_DEPT_RAIL                                             :Railway
+STR_ASSET_DEPT_TRAM                                             :Tramway
+STR_ASSET_DEPT_ROAD                                             :Road
+STR_ASSET_DEPT_WATER                                            :Water
+STR_ASSET_DEPT_AIR                                              :Air
+STR_ASSET_DEPT_OTHER                                            :Other
+STR_ASSET_DEPT_LABEL                                            :{BLACK}{STRING}
+STR_ASSET_LAND_NONE                                             :{BLACK}Land: keep
+STR_ASSET_LAND_SOME                                             :{BLACK}Land: areas
+STR_ASSET_LAND_ALL                                              :{BLACK}Land: all
+STR_ASSET_LAND_TOOLTIP                                          :{BLACK}Choose how much land and how many facilities of this department move: none, the areas you drag, or all
+STR_ASSET_ADD                                                   :{BLACK}Add area
+STR_ASSET_ADD_TOOLTIP                                           :{BLACK}Drag on the map to add an area
+STR_ASSET_SUBTRACT                                              :{BLACK}Remove area
+STR_ASSET_SUBTRACT_TOOLTIP                                      :{BLACK}Drag on the map to take an area out
+STR_ASSET_VEHICLES_NONE                                         :{BLACK}Vehicles: keep
+STR_ASSET_VEHICLES_SOME                                         :{BLACK}Vehicles: groups
+STR_ASSET_VEHICLES_ALL                                          :{BLACK}Vehicles: all
+STR_ASSET_VEHICLES_TOOLTIP                                      :{BLACK}Choose which vehicles of this department move: none, chosen groups, or all
+STR_ASSET_GROUPS                                                :{BLACK}Groups...
+STR_ASSET_GROUPS_TOOLTIP                                        :{BLACK}Set vehicles to Groups, then choose groups. Subgroups move with them
+STR_ASSET_UNGROUPED                                             :Ungrouped vehicles
+STR_ASSET_DEST_NEW                                              :{BLACK}To: new subsidiary
+STR_ASSET_DEST_COMPANY                                          :{BLACK}To: {COMPANY}
+STR_ASSET_DEST_TOOLTIP                                          :{BLACK}Choose who gets the property
+STR_ASSET_AMOUNT_CAPITAL                                        :{BLACK}Capital: {CURRENCY_LONG}
+STR_ASSET_AMOUNT_PRICE                                          :{BLACK}Price: {CURRENCY_LONG}
+STR_ASSET_AMOUNT_TOOLTIP                                        :{BLACK}Money the new subsidiary starts with, or the price the other company pays
+STR_ASSET_QUERY_AMOUNT                                          :{WHITE}Amount
+STR_ASSET_AMOUNT_DEBT                                           :{BLACK}Loan moved: {CURRENCY_LONG}
+STR_ASSET_DEBT_TOOLTIP                                          :{BLACK}Part of your loan which the other company takes over. It makes the property worth that much less
+STR_ASSET_QUERY_DEBT                                            :{WHITE}Loan to move
+STR_ASSET_DO_SPINOFF                                            :{BLACK}Spin off
+STR_ASSET_DO_TRANSFER                                           :{BLACK}Hand over
+STR_ASSET_DO_OFFER                                              :{BLACK}Offer
+STR_ASSET_DO_TOOLTIP                                            :{BLACK}Carry this out. It cannot be undone
+STR_ASSET_CLEAR                                                 :{BLACK}Clear selection
+STR_ASSET_CLEAR_TOOLTIP                                         :{BLACK}Forget the selection
+STR_ASSET_CONFIRM                                               :{WHITE}Hand over {COMMA} tiles, {COMMA} stations and {COMMA} vehicles, with {CURRENCY_LONG} of loan?{}This cannot be undone.{}If you go bankrupt within five years, the other company may have to take over debt of yours.
+STR_ASSET_ACCEPT                                                :{BLACK}Accept
+STR_ASSET_REJECT                                                :{BLACK}Reject
+STR_ASSET_CANCEL                                                :{BLACK}Withdraw
+STR_ASSET_CONFIRM_ACCEPT                                        :{WHITE}Accept this property of {COMPANY} for {CURRENCY_LONG}, with {CURRENCY_LONG} of loan?{}If it goes bankrupt within five years, you may have to take over debt of it.
+STR_ASSET_SUMMARY_COUNTS                                        :{BLACK}Moves: {WHITE}{COMMA}{BLACK} tiles, {WHITE}{COMMA}{BLACK} stations, {WHITE}{COMMA}{BLACK} vehicles
+STR_ASSET_SUMMARY_VALUE                                         :{BLACK}Value: {WHITE}{CURRENCY_LONG}{BLACK}  Stock market gets: {WHITE}{CURRENCY_LONG}{BLACK} from the giver, {WHITE}{CURRENCY_LONG}{BLACK} from the receiver
+STR_ASSET_SUMMARY_DEBT                                          :{BLACK}Loan moved: {WHITE}{CURRENCY_LONG}{BLACK}, taken off the value
+STR_ASSET_SUMMARY_STATION                                       :{BLACK}{STATION}: {STRING} decides, {STRING}
+STR_ASSET_SUMMARY_WAYPOINT                                      :{BLACK}{WAYPOINT}: {STRING} decides, {STRING}
+STR_ASSET_STATION_MOVES                                         :it moves
+STR_ASSET_STATION_MOVES_ALL                                     :it moves with all its other parts
+STR_ASSET_STATION_STAYS                                         :{ORANGE}it stays
+STR_ASSET_SUMMARY_MORE                                          :{BLACK}... and {COMMA} more stations
+STR_ASSET_SUMMARY_AGREEMENT                                     :{BLACK}New access agreement: {COMPANY} and {COMPANY} ({RAW_STRING})
+STR_ASSET_SUMMARY_AGREEMENT_NEW                                 :{BLACK}New access agreement: the new subsidiary and {COMPANY} ({RAW_STRING})
+STR_ASSET_SUMMARY_REFUSED                                       :{RED}{STRING}
+STR_ASSET_LIST_OFFER                                            :{BLACK}Offer {NUM}: {COMPANY} to {COMPANY} for {CURRENCY_LONG}, loan {CURRENCY_LONG}
+STR_ASSET_LIST_AGREEMENT                                        :{BLACK}Access: {COMPANY} and {COMPANY} ({RAW_STRING})
+STR_ASSET_LIST_EMPTY                                            :{BLACK}No offers and no access agreements
+STR_ASSET_TYPE_RAIL                                             :rail
+STR_ASSET_TYPE_ROAD                                             :road and tram
+STR_ASSET_TYPE_WATER                                            :water
+STR_ASSET_TYPE_AIR                                              :air
 STR_SHARES_VALUATION                                            :{BLACK}Market valuation: {WHITE}{CURRENCY_LONG}{BLACK}  Expected yearly profit: {WHITE}{CURRENCY_LONG}
 STR_SHARES_ISSUE_PRICE                                          :{BLACK}Issuing {COMMA} new shares pays {WHITE}{CURRENCY_LONG}
 STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}The parent company allows {WHITE}{COMMA}{BLACK} new shares
@@ -2635,8 +2739,8 @@ STR_ERROR_SHARES_MARKET_PART                                    :{WHITE}The part
 STR_ERROR_SHARES_NO_VOTE_NEEDED                                 :{WHITE}... your company can send money without asking
 STR_ERROR_CAN_T_FOUND_SUBSIDIARY                                :{WHITE}Cannot found a subsidiary...
 STR_ERROR_CAN_T_EVICT                                           :{WHITE}Cannot remove the players...
-STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}Subsidiary
-STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}Found a new company of which this company holds every share
+STR_COMPANY_VIEW_FOUND_BUTTON                                   :{BLACK}Found a subsidiary...
+STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}Enter capital to found a wholly owned subsidiary without transferring assets
 STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}Capital of the new company
 STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}Remove players
 STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}Move the players of this wholly owned subsidiary to the spectators

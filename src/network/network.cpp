@@ -123,6 +123,21 @@ bool HasClients()
 	return !NetworkClientSocket::Iterate().empty();
 }
 
+/** Server-side membership follows a direct join, but survives visits and spectating. */
+void NetworkClientInfo::UpdateShareHome(CompanyID destination)
+{
+	/* A lost home must not turn the subsidiary we are leaving into a new home. */
+	if (!Company::IsValidID(this->share_home)) this->share_home = CompanyID::Invalid();
+	if (Company::IsValidID(destination) && !IsInShareGroup(this->share_home, destination)) this->share_home = destination;
+	this->share_access = Company::IsValidID(destination) && destination != this->share_home;
+}
+
+/** A wholly owned subsidiary is still a visit, even though no commands are restricted. */
+bool NetworkClientInfo::IsVisitingSubsidiary() const
+{
+	return this->client_playas != this->share_home && IsInShareGroup(this->share_home, this->client_playas);
+}
+
 /**
  * Basically a client is leaving us right now.
  */
@@ -1023,6 +1038,7 @@ static void NetworkInitServerClientInfo()
 	assert(NetworkClientInfo::CanAllocateItem());
 	NetworkClientInfo *ci = NetworkClientInfo::Create(ClientID::Server);
 	ci->client_playas = _network_dedicated ? COMPANY_SPECTATOR : GetDefaultLocalCompany();
+	ci->UpdateShareHome(ci->client_playas);
 
 	ci->client_name = _settings_client.network.client_name;
 }
@@ -1149,6 +1165,9 @@ void NetworkOnGameStart()
 		Company *c = Company::GetIfValid(_local_company);
 		NetworkClientInfo *ci = NetworkClientInfo::GetByClientID(ClientID::Server);
 		if (c != nullptr && ci != nullptr) {
+			/* The server's client info can predate loading the companies of this map. */
+			ci->share_home = c->index;
+			ci->share_access = false;
 			/*
 			 * If the company has not been named yet, the company was just started.
 			 * Otherwise it would have gotten a name already, so announce it as a new company.

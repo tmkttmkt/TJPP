@@ -23,6 +23,7 @@
  */
 
 #include "stdafx.h"
+#include "asset_transfer.h"
 #include "command_type.h"
 #include "company_base.h"
 #include "company_func.h"
@@ -147,6 +148,17 @@ static int64_t ShareEarningsValue(Money profit)
 }
 
 /**
+ * What property which earns money is worth: as the figures of a company enter its valuation, without any limits.
+ * @param yearly_profit Profit the property makes in a year.
+ * @param balance Money it turns into at once.
+ * @return The value.
+ */
+Money GetShareAssetValue(Money yearly_profit, Money balance)
+{
+	return Money{ShareEarningsValue(std::max<Money>(yearly_profit, 0))} + std::max<Money>(balance, 0);
+}
+
+/**
  * Valuation following from the figures of a company, without the mood of the market.
  * @param profit Expected profit of a year.
  * @param balance Money, vehicles and shares less debts, counted as they are.
@@ -208,13 +220,28 @@ static int64_t GetShareDividendOwed(const Company *c, int64_t pool)
 	return owed;
 }
 
-/** What the vehicles of each company sell for, by the number of the company. */
-using ShareVehicleValues = std::array<Money, MAX_COMPANIES>;
+/** What the property of each company is worth, by the number of the company. */
+using SharePropertyValues = std::array<Money, MAX_COMPANIES>;
 
-/** Add up the vehicles of all companies at once, as a valuation needs those of every company it holds shares of. */
-static ShareVehicleValues GetShareVehicleValues()
+static uint _share_property_scopes; ///< Number of #SharePropertyScope in being.
+static std::optional<SharePropertyValues> _share_property; ///< Property added up while there is one.
+
+SharePropertyScope::SharePropertyScope()
 {
-	ShareVehicleValues values{};
+	_share_property_scopes++;
+}
+
+SharePropertyScope::~SharePropertyScope()
+{
+	if (--_share_property_scopes == 0) _share_property.reset();
+}
+
+/** Add up the property of all companies at once, as a valuation needs that of every company it holds shares of. */
+static SharePropertyValues GetSharePropertyValues()
+{
+	if (_share_property.has_value()) return *_share_property;
+
+	SharePropertyValues values{};
 	for (const Vehicle *v : Vehicle::Iterate()) {
 		if (v->owner.base() >= MAX_COMPANIES || HasBit(v->subtype, GVSF_VIRTUAL)) continue;
 		if (v->type == VehicleType::Train || v->type == VehicleType::Road || v->type == VehicleType::Ship ||
@@ -222,6 +249,8 @@ static ShareVehicleValues GetShareVehicleValues()
 			values[v->owner.base()] += v->value;
 		}
 	}
+	AddAssetPropertyValues(values);
+	if (_share_property_scopes != 0) _share_property = values;
 	return values;
 }
 
@@ -237,24 +266,24 @@ Money GetShareUnpaidDividends(const Company *c)
 	return GetShareDividendOwed(c, GetShareDividendPool(c, c->dividend_paid));
 }
 
-/** #GetShareBalance with the vehicles added up before. */
-static Money GetShareBalance(const Company *c, uint32_t paid, const ShareVehicleValues &vehicles)
+/** #GetShareBalance with the property added up before. */
+static Money GetShareBalance(const Company *c, uint32_t paid, const SharePropertyValues &property)
 {
 	const Money owed = GetShareDividendOwed(c, GetShareDividendPool(c, paid));
-	return c->money - c->current_loan - owed + vehicles[c->index.base()];
+	return c->money - c->current_loan - owed + property[c->index.base()];
 }
 
 /**
- * Money and vehicles of a company less its loan and the dividends it owes by now, without the shares it holds. They are
- * counted with what they turn into at once: a vehicle sells for its value. Stations and other infrastructure cannot be
- * sold, so building them does not raise the price of a share.
+ * Money and property of a company less its loan and the dividends it owes by now, without the shares it holds. Vehicles
+ * count with what they sell for. Track, roads, stations and the like count with what building them would cost, see
+ * #GetAssetTileValue: they can be moved to another company, and would else leave without the market getting its part.
  * @param c The company.
  * @param paid Paid dividend rate which the owed dividends follow from.
  * @return The value, negative when the debts are larger. Shares the company holds may make up for that.
  */
 Money GetShareBalance(const Company *c, uint32_t paid)
 {
-	return GetShareBalance(c, paid, GetShareVehicleValues());
+	return GetShareBalance(c, paid, GetSharePropertyValues());
 }
 
 /** Earnings part of the valuation following from the current figures, without the mood of the market. */
@@ -491,7 +520,7 @@ static void SolveShareCircle(std::vector<ShareValueParts> &parts, const std::vec
  */
 static ShareValueParts GetShareValueParts(const Company *c, uint32_t paid, bool rated = true)
 {
-	const ShareVehicleValues vehicles = GetShareVehicleValues();
+	const SharePropertyValues property = GetSharePropertyValues();
 	std::vector<ShareValueParts> parts;
 	std::array<uint32_t, MAX_COMPANIES> slot;
 	slot.fill(UINT32_MAX);
@@ -499,7 +528,7 @@ static ShareValueParts GetShareValueParts(const Company *c, uint32_t paid, bool 
 		ShareValueParts p;
 		p.c = company;
 		p.earnings = ScaleByShareMood(ShareEarningsValue(GetShareExpectedProfit(company)), company, rate, rated);
-		p.balance = ClampAmount(GetShareBalance(company, rate, vehicles));
+		p.balance = ClampAmount(GetShareBalance(company, rate, property));
 		p.pool = GetShareDividendPool(company, rate);
 		slot[company->index.base()] = static_cast<uint32_t>(parts.size());
 		parts.push_back(p);
@@ -798,6 +827,7 @@ static std::pair<uint32_t, uint32_t> GetShareMarketClaimsAfter(const Company *ta
  */
 std::optional<ShareTradePayments> GetShareTradePayments(const Company *target, CompanyID buyer, CompanyID seller, uint32_t shares, Money price)
 {
+	const SharePropertyScope property;
 	ShareTradePayments payments;
 	const Money value = GetShareHoldingValue(target, shares);
 	/* The parts of the market once the shares have moved; together with the price they make the market whole. */
@@ -839,6 +869,7 @@ std::optional<ShareTradePayments> GetShareTradePayments(const Company *target, C
  */
 Money GetShareIssueProceeds(const Company *c, uint32_t shares)
 {
+	const SharePropertyScope property;
 	const uint32_t issued = c->shares.Issued();
 	const int64_t pool = GetShareDividendPool(c, c->dividend_paid);
 	int64_t owed_after = 0;
@@ -972,6 +1003,7 @@ static Money GetShareBuybackValuation(const Company *c)
  */
 std::optional<Money> GetShareBuyTotal(const Company *c, CompanyID buyer, uint32_t shares)
 {
+	const SharePropertyScope property;
 	Money cost = GetShareBuyCost(c, shares);
 	if (c->index != buyer) return cost;
 	const Money least = ShareIssueProceeds(GetShareBuybackValuation(c), c->shares.Issued(), shares, true);
@@ -991,6 +1023,7 @@ std::optional<Money> GetShareBuyTotal(const Company *c, CompanyID buyer, uint32_
  */
 Money GetShareSaleProceeds(const Company *c, CompanyID seller, uint32_t shares, uint32_t paid)
 {
+	const SharePropertyScope property;
 	const ShareValueParts parts = GetShareValueParts(c, paid);
 	const int64_t flat = GetShareSaleFlat(c, paid, parts, [&](ShareRegister &reg) {
 		/* Nothing moves when the seller has not got that many, as in a mere quotation. */
@@ -1361,6 +1394,8 @@ void ApplyTenderSettlement(const ShareTender tender, const TenderSettlement &pla
 void SharesMonthlyLoop()
 {
 	if (!_settings_game.economy.allow_shares) return;
+	const SharePropertyScope property;
+	PruneAssetReceipts();
 
 	/* Here rather than on loading, so that all players of a network game do it at the same time. */
 	SeedShareMarket();

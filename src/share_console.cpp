@@ -8,12 +8,16 @@
 /** @file share_console.cpp The 'share' console command. */
 
 #include "stdafx.h"
+#include "asset_transfer.h"
+#include "asset_transfer_cmd.h"
 #include "command_func.h"
+#include "group.h"
 #include "company_base.h"
 #include "company_func.h"
 #include "console_func.h"
 #include "core/backup_type.hpp"
 #include "core/string_consumer.hpp"
+#include "date_func.h"
 #include "economy_func.h"
 #include "network/network.h"
 #include "share_base.h"
@@ -160,6 +164,7 @@ static void PrintShareTenders()
 
 static void PrintShareMarket()
 {
+	const SharePropertyScope property;
 	IConsolePrint(CC_INFO, "Market funds: {}, monthly inflow: {}", static_cast<int64_t>(_share_state.market_cash),
 			static_cast<int64_t>(ShareMarketInflow(GetWorldPopulation(), _economy.inflation_prices)));
 	for (const Company *c : Company::Iterate()) {
@@ -180,6 +185,7 @@ static void PrintShareMarket()
 
 static void PrintShareQuote(const Company *c, uint32_t shares)
 {
+	const SharePropertyScope property;
 	const uint32_t held = c->shares.Get(SHARE_HOLDER_MARKET);
 	const uint32_t issued = c->shares.Issued();
 	const char *state = c->shares_public ? "public" : (held == 0 ? "private (prices if it went public)" : "private (only the company itself can buy)");
@@ -205,6 +211,142 @@ static void PrintShareQuote(const Company *c, uint32_t shares)
 	IConsolePrint(CC_DEFAULT, "    lowest price per share to take it private: {}", static_cast<int64_t>(GetShareMinimumPrivatisationPrice(c, held)));
 }
 
+static constexpr std::string_view ASSET_LAND_KEYS[ASSET_LAND_DEPARTMENTS] = {"rail", "tram", "road", "water", "air", "other", "stops"};
+static constexpr std::string_view ASSET_VEHICLE_KEYS[ASSET_VEHICLE_DEPARTMENTS] = {"trains", "trams", "roadvehs", "ships", "planes"};
+
+/** Read one 'x1,y1,x2,y2' area, with '-' in front to take it out. */
+static std::optional<AssetArea> ParseAssetArea(std::string_view text)
+{
+	AssetArea area;
+	if (text.starts_with('-')) {
+		area.subtract = true;
+		text.remove_prefix(1);
+	}
+	std::array<uint, 4> values{};
+	for (size_t i = 0; i < values.size(); i++) {
+		const size_t comma = text.find(',');
+		if ((comma == std::string_view::npos) != (i == values.size() - 1)) return std::nullopt;
+		auto number = ParseInteger<uint>(text.substr(0, comma), 10);
+		if (!number.has_value() || *number >= (i % 2 == 0 ? Map::SizeX() : Map::SizeY())) return std::nullopt;
+		values[i] = *number;
+		if (comma != std::string_view::npos) text.remove_prefix(comma + 1);
+	}
+	area.start = TileXY(values[0], values[1]);
+	area.end = TileXY(values[2], values[3]);
+	return area;
+}
+
+/** Read the loan which goes along, the word 'debt=<amount>' among those of the selection. */
+static std::optional<Money> ParseAssetDebt(std::span<std::string_view> args)
+{
+	Money debt = 0;
+	for (std::string_view arg : args) {
+		if (!arg.starts_with("debt=")) continue;
+		auto value = ParseShareMoney(arg.substr(5));
+		if (!value.has_value()) return std::nullopt;
+		debt = *value;
+	}
+	return debt;
+}
+
+/** Read the words which say what is to be moved. */
+static std::optional<AssetSelection> ParseAssetSelection(std::span<std::string_view> args)
+{
+	AssetSelection selection;
+	for (std::string_view arg : args) {
+		if (arg.starts_with("debt=")) continue; // See ParseAssetDebt.
+		const size_t equals = arg.find('=');
+		const std::string_view key = arg.substr(0, equals);
+		const std::string_view value = equals == std::string_view::npos ? std::string_view{} : arg.substr(equals + 1);
+		bool ok = false;
+
+		for (size_t d = 0; d < ASSET_LAND_DEPARTMENTS && !value.empty(); d++) {
+			if (key != ASSET_LAND_KEYS[d]) continue;
+			AssetLandSelection &land = selection.land[d];
+			if (value == "all") {
+				land.mode = AssetSelectMode::All;
+				ok = true;
+				break;
+			}
+			auto area = ParseAssetArea(value);
+			if (!area.has_value() || land.areas.size() >= MAX_ASSET_RECTS) break;
+			if (land.mode == AssetSelectMode::All) land.areas.push_back({TileIndex{0}, TileIndex{Map::Size() - 1}, false});
+			land.mode = AssetSelectMode::Some;
+			land.areas.push_back(*area);
+			ok = true;
+		}
+		for (size_t d = 0; d < ASSET_VEHICLE_DEPARTMENTS && !value.empty() && !ok; d++) {
+			if (key != ASSET_VEHICLE_KEYS[d]) continue;
+			AssetVehicleSelection &vehicles = selection.vehicles[d];
+			if (value == "all") {
+				vehicles.mode = AssetSelectMode::All;
+				ok = true;
+				break;
+			}
+			vehicles.mode = AssetSelectMode::Some;
+			if (value == "ungrouped") {
+				vehicles.ungrouped = true;
+				ok = true;
+				break;
+			}
+			auto group = ParseInteger<uint>(value, 10);
+			if (!group.has_value() || Group::GetIfValid(*group) == nullptr || vehicles.groups.size() >= MAX_ASSET_GROUPS) break;
+			vehicles.groups.push_back(Group::Get(*group)->index);
+			ok = true;
+		}
+		if (!ok) {
+			IConsolePrint(CC_ERROR, "share: '{}' is not a valid selection.", arg);
+			return std::nullopt;
+		}
+	}
+	return selection;
+}
+
+/** Print what a transfer would do. */
+static void PrintAssetPlan(CompanyID giver, CompanyID receiver, Money amount, const AssetSelection &selection, Money debt)
+{
+	AssetTransferPlan plan;
+	const CommandCost result = PlanAssetTransfer(plan, giver, receiver, amount, selection, debt);
+	if (result.Failed()) PrintShareError(result);
+	const auto moving = std::ranges::count_if(plan.stations, &AssetStation::moves);
+	IConsolePrint(CC_INFO, "share: plan: {} tiles, {} stations move, {} vehicles, {} groups moved, {} groups copied.",
+			plan.tiles.size(), moving, plan.vehicles.size(), plan.moved_groups.size(), plan.copied_groups.size());
+	IConsolePrint(CC_INFO, "share: plan: value {}, stock market gets {} from the giver and {} from the receiver.",
+			static_cast<int64_t>(plan.value), static_cast<int64_t>(plan.giver_payment), static_cast<int64_t>(plan.receiver_payment));
+	for (const AssetStation &st : plan.stations) {
+		IConsolePrint(CC_INFO, "share: plan: station {} is decided by '{}' and {}.", st.station.base(),
+				ASSET_LAND_KEYS[to_underlying(st.decides)], st.moves ? "moves" : "stays");
+	}
+	for (const AssetAgreement &a : plan.agreements) {
+		IConsolePrint(CC_INFO, "share: plan: access agreement between {} and {} (types {}).",
+				a.first == ASSET_NEW_COMPANY ? std::string{"the new company"} : CompanyLabel(a.first),
+				a.second == ASSET_NEW_COMPANY ? std::string{"the new company"} : CompanyLabel(a.second), a.types);
+	}
+}
+
+/** Print the offers of property, the access agreements and the groups which can be selected. */
+static void PrintShareAssets(CompanyID actor)
+{
+	for (const AssetOffer &offer : _share_state.asset_offers) {
+		IConsolePrint(CC_INFO, "  asset offer {}: {} to {} for {}, loan moved {}", offer.id, CompanyLabel(offer.seller), CompanyLabel(offer.buyer),
+				static_cast<int64_t>(offer.price), static_cast<int64_t>(offer.debt));
+	}
+	/* Listing may not change anything, so old entries are only left out. */
+	for (const AssetReceipt &r : _share_state.asset_receipts) {
+		const int32_t left = r.date + 5 * 365 + 1 - EconTime::CurDate().base();
+		if (left < 0) continue;
+		IConsolePrint(CC_INFO, "  liable: {} for up to {} of the debt of {}, {} more days", CompanyLabel(r.receiver), static_cast<int64_t>(r.amount), CompanyLabel(r.giver), left);
+	}
+	for (const InfraAgreement &a : _share_state.agreements) {
+		IConsolePrint(CC_INFO, "  access agreement: {} and {} (types {}: 1 rail, 2 road, 4 water, 8 air)", CompanyLabel(a.first), CompanyLabel(a.second), a.types);
+	}
+	for (const Group *g : Group::Iterate()) {
+		if (g->owner != actor) continue;
+		IConsolePrint(CC_INFO, "  group {}: type {}, parent {}, '{}'", g->index.base(), to_underlying(g->vehicle_type),
+				g->parent == GroupID::Invalid() ? -1 : static_cast<int>(g->parent.base()), GetString(STR_GROUP_NAME, g->index));
+	}
+}
+
 static void PrintShareHelp()
 {
 	IConsolePrint(CC_HELP, "Trade company shares. A company starts with {} shares. Amounts are in the base currency.", SHARES_INITIAL);
@@ -224,6 +366,13 @@ static void PrintShareHelp()
 	IConsolePrint(CC_HELP, "  share money <company> <amount>                - ask your shareholders to agree to sending money, 0 withdraws");
 	IConsolePrint(CC_HELP, "  share money_approve <request>                 - agree as shareholder, two thirds are needed");
 	IConsolePrint(CC_HELP, "  share found <capital>                         - new company of which you hold every share");
+	IConsolePrint(CC_HELP, "  share spinoff <capital> <selection...>        - new subsidiary which gets part of your property");
+	IConsolePrint(CC_HELP, "  share transfer <company> <price> <selection...> - hand or offer property to a company");
+	IConsolePrint(CC_HELP, "  share plan new|<company> <amount> <selection...> - only show what would happen");
+	IConsolePrint(CC_HELP, "  share asset accept|reject|cancel <offer> | share assets|agreements");
+	IConsolePrint(CC_HELP, "  a selection may hold debt=<amount>: loan which goes along, in steps of {}", LOAN_INTERVAL);
+	IConsolePrint(CC_HELP, "    selection: rail|tram|road|stops|water|air|other=all|x1,y1,x2,y2|-x1,y1,x2,y2");
+	IConsolePrint(CC_HELP, "               trains|trams|roadvehs|ships|planes=all|ungrouped|<group>");
 	IConsolePrint(CC_HELP, "  share evict <company>                         - remove the players of a wholly owned subsidiary");
 	IConsolePrint(CC_HELP, "Borrowed money cannot pay for shares. With economy.give_money off, companies cannot trade with each other.");
 	IConsolePrint(CC_HELP, "The console of a dedicated server can act for any company by putting 'as <company>' after 'share'.");
@@ -256,6 +405,11 @@ bool ConShare(std::span<std::string_view> argv)
 
 	const std::string_view action = args[0];
 	args = args.subspan(1);
+
+	if (action == "assets" || action == "agreements") {
+		PrintShareAssets(as_company.has_value() ? *as_company : _local_company);
+		return true;
+	}
 
 	/* Commands which only show information. */
 	if (action == "help") {
@@ -414,6 +568,42 @@ bool ConShare(std::span<std::string_view> argv)
 		auto capital = ParseShareMoney(args[0]);
 		if (capital.has_value()) RunShareCommand<Commands::ShareFoundSubsidiary>(actor, *capital);
 		return true;
+	}
+
+	if (action == "spinoff" && args.size() >= 2) {
+		auto capital = ParseShareMoney(args[0]);
+		if (!capital.has_value()) return true;
+		auto selection = ParseAssetSelection(args.subspan(1));
+		auto debt = ParseAssetDebt(args.subspan(1));
+		if (selection.has_value() && debt.has_value()) RunShareCommand<Commands::AssetSpinoff>(actor, *capital, *debt, *selection);
+		return true;
+	}
+
+	if ((action == "transfer" || action == "plan") && args.size() >= 3) {
+		std::optional<CompanyID> dest = action == "plan" && args[0] == "new" ? std::optional<CompanyID>{ASSET_NEW_COMPANY} : ParseShareCompany(args[0]);
+		if (!dest.has_value()) return true;
+		auto amount = ParseShareMoney(args[1]);
+		if (!amount.has_value()) return true;
+		auto selection = ParseAssetSelection(args.subspan(2));
+		auto debt = ParseAssetDebt(args.subspan(2));
+		if (!selection.has_value() || !debt.has_value()) return true;
+		if (action == "plan") {
+			PrintAssetPlan(actor, *dest, *amount, *selection, *debt);
+		} else {
+			RunShareCommand<Commands::AssetTransfer>(actor, *dest, *amount, *debt, *selection);
+		}
+		return true;
+	}
+
+	if (action == "asset" && args.size() == 2) {
+		auto id = ParseShareNumber<ShareOfferID>(args[1], "offer number");
+		if (!id.has_value()) return true;
+		for (const auto &[name, offer_action] : offer_actions) {
+			if (args[0] == name && offer_action != ShareOfferAction::Approve) {
+				RunShareCommand<Commands::AssetOfferRespond>(actor, *id, offer_action, Money{INT64_MAX});
+				return true;
+			}
+		}
 	}
 
 	if (action == "evict" && args.size() == 1) {

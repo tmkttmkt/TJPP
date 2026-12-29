@@ -166,8 +166,9 @@ static void DistributeCommandPacket(CommandPacket cp, const NetworkClientSocket 
 /** Test whether the server may have one company more, counting those which are about to be founded. */
 static bool IsRoomForAnotherCompany()
 {
-	const size_t founding = std::ranges::count(_local_execution_queue, Commands::ShareFoundSubsidiary,
-			[](const CommandPacket &p) { return p.command_container.cmd; });
+	const size_t founding = std::ranges::count_if(_local_execution_queue, [](const CommandPacket &p) {
+		return p.command_container.cmd == Commands::ShareFoundSubsidiary || p.command_container.cmd == Commands::AssetSpinoff;
+	});
 	return Company::GetNumItems() + founding < _settings_client.network.max_companies;
 }
 
@@ -202,7 +203,7 @@ static void DistributeQueue(CommandQueue &queue, const NetworkClientSocket *owne
 
 		/* The number of companies was checked when the command arrived, but further companies may be on their way by
 		 * then. Only the server knows the limit, so it must not pass such a command on. */
-		if (cp->command_container.cmd == Commands::ShareFoundSubsidiary && !IsRoomForAnotherCompany()) {
+		if ((cp->command_container.cmd == Commands::ShareFoundSubsidiary || cp->command_container.cmd == Commands::AssetSpinoff) && !IsRoomForAnotherCompany()) {
 			if (owner == nullptr) {
 				IConsolePrint(CC_ERROR, "Cannot create new company, server full");
 			} else {

@@ -50,7 +50,7 @@ enum CompanyWidgets : WidgetID {
 	WID_C_VIEW_INFRASTRUCTURE,        ///< Panel about infrastructure.
 
 	WID_C_SELECT_SUBSIDIARY,          ///< Selection widget for the subsidiary buttons.
-	WID_C_FOUND_SUBSIDIARY,           ///< Button to found a subsidiary.
+	WID_C_GROUP_MANAGEMENT,           ///< Open group management.
 	WID_C_EVICT,                      ///< Button to remove the players of a subsidiary.
 
 	WID_C_SELECT_GIVE_MONEY,          ///< Selection widget for the give money button.

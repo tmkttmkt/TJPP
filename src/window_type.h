@@ -867,6 +867,12 @@ enum class WindowClass : uint16_t {
 	 */
 	ShareOffers,
 
+	/**
+	 * Group management, subsidiaries and asset transfers; %Window numbers:
+	 *   - #CompanyID = #AssetTransferWidgets
+	 */
+	AssetTransfer,
+
 	End,              ///< End sentinel.
 	Invalid = 0xFFFF, ///< Invalid window.
 };

@@ -8,6 +8,8 @@
 /** @file pbs.cpp PBS support routines. */
 
 #include "stdafx.h"
+#include "company_base.h"
+#include "infrastructure_func.h"
 #include "debug.h"
 #include "viewport_func.h"
 #include "vehicle_func.h"
@@ -1356,6 +1358,13 @@ Train *GetTrainForReservation(TileIndex tile, Track track)
 
 	RailTypes rts = GetRailTypeInfo(GetTileRailTypeByTrack(tile, track))->indirect_compatible_railtypes;
 
+	/* The train may belong to a company with an access agreement with the owner of the tile.
+	 * Its reservation can then run over tracks which the owner of the tile may not use. */
+	std::vector<Owner> owners{GetTileOwner(tile)};
+	for (const Company *c : Company::Iterate()) {
+		if (c->index != owners.front() && HasInfraAgreement(VehicleType::Train, owners.front(), c->index)) owners.push_back(c->index);
+	}
+
 	/* Follow the path from tile to both ends, one of the end tiles should
 	 * have a train on it. We need FollowReservation to ignore one-way signals
 	 * here, as one of the two search directions will be the "wrong" way. */
@@ -1364,32 +1373,34 @@ Train *GetTrainForReservation(TileIndex tile, Track track)
 		 * search in this direction as the reservation can't come from this side.*/
 		if (HasOnewaySignalBlockingTrackdir(tile, ReverseTrackdir(trackdir)) && !HasPbsSignalOnTrackdir(tile, trackdir)) continue;
 
-		FindTrainOnTrackInfo ftoti;
-		ftoti.res = FollowReservation(GetTileOwner(tile), rts, tile, trackdir, FRF_IGNORE_ONEWAY, nullptr, nullptr);
+		for (const Owner owner : owners) {
+			FindTrainOnTrackInfo ftoti;
+			ftoti.res = FollowReservation(owner, rts, tile, trackdir, FRF_IGNORE_ONEWAY, nullptr, nullptr);
 
-		CheckTrainsOnTrack(ftoti, ftoti.res.tile);
-		if (ftoti.best != nullptr) return ftoti.best;
+			CheckTrainsOnTrack(ftoti, ftoti.res.tile);
+			if (ftoti.best != nullptr) return ftoti.best;
 
-		/* Special case for stations: check the whole platform for a vehicle. */
-		if (IsRailStationTile(ftoti.res.tile)) {
-			TileIndexDiff diff = TileOffsByDiagDir(TrackdirToExitdir(ReverseTrackdir(ftoti.res.trackdir)));
-			for (TileIndex st_tile = ftoti.res.tile + diff; IsCompatibleTrainStationTile(st_tile, ftoti.res.tile); st_tile += diff) {
-				CheckTrainsOnTrack(ftoti, st_tile);
+			/* Special case for stations: check the whole platform for a vehicle. */
+			if (IsRailStationTile(ftoti.res.tile)) {
+				TileIndexDiff diff = TileOffsByDiagDir(TrackdirToExitdir(ReverseTrackdir(ftoti.res.trackdir)));
+				for (TileIndex st_tile = ftoti.res.tile + diff; IsCompatibleTrainStationTile(st_tile, ftoti.res.tile); st_tile += diff) {
+					CheckTrainsOnTrack(ftoti, st_tile);
+					if (ftoti.best != nullptr) return ftoti.best;
+				}
+			}
+
+			if (IsTileType(ftoti.res.tile, TileType::TunnelBridge) && IsTrackAcrossTunnelBridge(ftoti.res.tile, TrackdirToTrack(ftoti.res.trackdir))) {
+				if (IsTunnelBridgeWithSignalSimulation(ftoti.res.tile)) {
+					/* Special case for signalled bridges/tunnels: find best train on bridge/tunnel if exit reserved. */
+					if (IsTunnelBridgeSignalSimulationExit(ftoti.res.tile) && !(IsTunnelBridgeEffectivelyPBS(ftoti.res.tile) && GetTunnelBridgeExitSignalState(ftoti.res.tile) == SignalState::Red)) {
+						ftoti.best = GetTrainClosestToTunnelBridgeEnd(ftoti.res.tile, GetOtherTunnelBridgeEnd(ftoti.res.tile));
+					}
+				} else {
+					/* Special case for bridges/tunnels: check the other end as well. */
+					CheckTrainsOnTrack(ftoti, GetOtherTunnelBridgeEnd(ftoti.res.tile));
+				}
 				if (ftoti.best != nullptr) return ftoti.best;
 			}
-		}
-
-		if (IsTileType(ftoti.res.tile, TileType::TunnelBridge) && IsTrackAcrossTunnelBridge(ftoti.res.tile, TrackdirToTrack(ftoti.res.trackdir))) {
-			if (IsTunnelBridgeWithSignalSimulation(ftoti.res.tile)) {
-				/* Special case for signalled bridges/tunnels: find best train on bridge/tunnel if exit reserved. */
-				if (IsTunnelBridgeSignalSimulationExit(ftoti.res.tile) && !(IsTunnelBridgeEffectivelyPBS(ftoti.res.tile) && GetTunnelBridgeExitSignalState(ftoti.res.tile) == SignalState::Red)) {
-					ftoti.best = GetTrainClosestToTunnelBridgeEnd(ftoti.res.tile, GetOtherTunnelBridgeEnd(ftoti.res.tile));
-				}
-			} else {
-				/* Special case for bridges/tunnels: check the other end as well. */
-				CheckTrainsOnTrack(ftoti, GetOtherTunnelBridgeEnd(ftoti.res.tile));
-			}
-			if (ftoti.best != nullptr) return ftoti.best;
 		}
 	}
 
