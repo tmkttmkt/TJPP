@@ -2,6 +2,17 @@
 
 * * *
 
+### TJPP 0.3.0 (2026-12-29)
+Based on JGRPP 0.74.0. Every player of a multiplayer game needs TJPP 0.3.0.
+
+* Add the Group management window: found and list subsidiaries, spin off, transfer property and answer offers.
+* Move property to a new wholly owned subsidiary or to another company. For each of rail, tram, road, bus and truck stops, water, air and other, choose the land (none, areas or all) and the vehicles (none, groups or all). A station moves as a whole with its highest part: airport, railway station, dock, tram stop, then road stop.
+* The two companies get access to each other's infrastructure of the kinds which moved.
+* Part of the loan can move with the property. If a company goes bankrupt within five years, those who got its property may have to take over part of its debt.
+* The share price and the payment for property count facilities at their building cost.
+* The client list shows which players of a subsidiary joined from its parent.
+* TJPP 0.2.0 does not know the access agreements, offers and debt records of 0.3.0.
+
 ### TJPP 0.2.0 (2026-12-29)
 Based on JGRPP 0.74.0. Every player of a multiplayer game needs TJPP 0.2.0.
 
