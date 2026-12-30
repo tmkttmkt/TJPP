@@ -2622,6 +2622,8 @@ STR_ERROR_ASSET_RECEIVER_IN_DEBT                                :{WHITE}... the 
 STR_ERROR_ASSET_NOTHING_SELECTED                                :{WHITE}... nothing is selected
 STR_ERROR_ASSET_OTHER_SHAREHOLDERS                              :{WHITE}... this needs a company without other shareholders (two thirds of its own shares, or one owner)
 STR_ERROR_ASSET_CHANGED                                         :{WHITE}... what was offered or the payment to the stock market has changed. A new offer is needed
+STR_ERROR_ASSET_SIGNAL_LINKS                                    :{WHITE}... a signal program would look at the signal of another company (marked red). Change the program first
+STR_ERROR_ASSET_SECTION_CHANGED                                 :{WHITE}... chosen leftover track has changed. Check the leftover track again
 STR_ERROR_ASSET_NO_OFFER                                        :{WHITE}... the offer no longer exists
 STR_ERROR_ASSET_TOO_MANY_AREAS                                  :{WHITE}Too many areas. Clear the selection and use larger ones
 STR_ERROR_CAN_T_TRANSFER_ASSETS                                 :{WHITE}Can't hand over property...
@@ -2718,12 +2720,14 @@ STR_ASSET_SECTIONS_NONE                                         :No leftover tra
 STR_ASSET_SECTION_RAIL                                          :{COMPANY}: {COMMA} rail tiles at {NUM}, {NUM}
 STR_ASSET_SECTION_TRAM                                          :{COMPANY}: {COMMA} tram tiles at {NUM}, {NUM}
 STR_ASSET_SUMMARY_FILLED                                        :{BLACK}Added to close gaps (white): {WHITE}{COMMA}{BLACK} tiles
-STR_ASSET_SUMMARY_LEFT_OVER                                     :{BLACK}Track left behind (red): {WHITE}{STRING}
+STR_ASSET_SUMMARY_LEFT_OVER                                     :{BLACK}Track left behind (red): {WHITE}{RAW_STRING}
 STR_ASSET_LEFT_GAPS                                             :gaps {COMMA}
 STR_ASSET_LEFT_DEAD_ENDS                                        :dead ends {COMMA}
 STR_ASSET_LEFT_SHARED                                           :joined to a third company {COMMA}
 STR_ASSET_LEFT_STATIONS                                         :with stations, crossing the move {COMMA}
 STR_ASSET_LEFT_KEPT_OUT                                         :taken out by you {COMMA}
+STR_ASSET_LEFT_BLOCKED                                          :sharing a tile, bridge or waypoint with other track {COMMA}
+STR_ASSET_SECTIONS_MORE                                         :... and {COMMA} more
 STR_ASSET_SUMMARY_STRAY                                         :{BLACK}Pieces arriving without station or depot: {WHITE}{COMMA}
 STR_ASSET_LIST_OFFER                                            :{BLACK}Offer {NUM}: {COMPANY} to {COMPANY} for {CURRENCY_LONG}, loan {CURRENCY_LONG}
 STR_ASSET_LIST_AGREEMENT                                        :{BLACK}Access: {COMPANY} and {COMPANY} ({RAW_STRING})

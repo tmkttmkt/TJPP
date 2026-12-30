@@ -10,6 +10,7 @@
 #ifndef SIGNAL_FUNC_H
 #define SIGNAL_FUNC_H
 
+#include <functional>
 #include "signal_type.h"
 #include "track_type.h"
 #include "tile_type.h"
@@ -169,6 +170,9 @@ void RemoveSignalDependency(SignalReference on, SignalReference dep);
 
 /// Frees signal dependencies (for newgame/load)
 void FreeSignalDependencies();
+
+/// Calls a function for every signal dependency, the signal depended on first.
+void ForEachSignalDependency(const std::function<void(const SignalReference &on, const SignalReference &dependant)> &func);
 
 SigSegState UpdateSignalsOnSegment(TileIndex tile, DiagDirection side, Owner owner);
 void SetSignalsOnBothDir(TileIndex tile, Track track, Owner owner);

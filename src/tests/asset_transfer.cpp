@@ -34,6 +34,9 @@
 #include "../station_map.h"
 #include "../train.h"
 #include "../waypoint_base.h"
+#include "../bridge_map.h"
+#include "../road_map.h"
+#include "../signal_func.h"
 #include "../vehicle_func.h"
 #include "../water_map.h"
 #include "../tile_type.h"
@@ -411,6 +414,174 @@ TEST_CASE("Asset transfer - track left in another company's line can be found an
 	REQUIRE(loaded.Deserialise(old, {}));
 	CHECK_FALSE(loaded.fill_gaps);
 	CHECK(data.front() == 0xF2);
+}
+
+/** Make a bridge ramp of the first company which only has the track along the bridge. */
+static void MakeTestRamp(TileIndex tile, DiagDirection dir)
+{
+	MakeRailBridgeRamp(tile, CompanyID(0), 0, dir, RailType(0), false);
+	SetCustomBridgeHeadTrackBits(tile, TRACK_BIT_X);
+}
+
+TEST_CASE("Asset transfer - a bridge only moves as a whole", "[shares][assets]")
+{
+	AssetTestWorld w;
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+	MakeTestRamp(w.Tile(10), DiagDirection::SW);
+	MakeClear(w.Tile(11), ClearGround::Grass, 3);
+	MakeTestRamp(w.Tile(12), DiagDirection::NE);
+
+	SECTION("a bridge in a gap moves with both ends") {
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailStretches({{5, 9}, {13, 21}})).Succeeded());
+		CHECK(plan.filled == std::set<TileIndex>{w.Tile(10), w.Tile(12)});
+	}
+
+	SECTION("a switch on one ramp does not take that end alone") {
+		SetCustomBridgeHeadTrackBits(w.Tile(10), TRACK_BIT_X | TRACK_BIT_UPPER);
+		MakeRailNormal(TileXY(10, AssetTestWorld::Y - 1), CompanyID(0), TRACK_BIT_Y, RailType(0));
+		for (uint x = 14; x <= 21; x++) MakeClear(w.Tile(x), ClearGround::Grass, 3);
+		AssetSelection selection = RailStretches({{5, 9}});
+		selection.Land(AssetDepartment::Rail).areas.push_back({TileXY(10, AssetTestWorld::Y - 1), TileXY(10, AssetTestWorld::Y - 1), false});
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK_FALSE(plan.tiles.contains(w.Tile(12)));
+		CHECK(plan.blocked_sections == 1);
+	}
+
+	SECTION("track under the bridge does not lead onto the ramp from behind") {
+		MakeClear(w.Tile(12), ClearGround::Grass, 3);
+		MakeTestRamp(w.Tile(14), DiagDirection::NE);
+		MakeRailNormal(w.Tile(11), CompanyID(0), TRACK_BIT_X, RailType(0));
+		for (uint x : {8, 9, 15, 16, 17}) SetTileOwner(w.Tile(x), sub);
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(11, 11)).Succeeded());
+		CHECK(plan.filled.empty());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+	}
+}
+
+TEST_CASE("Asset transfer - only the way between the ends of a gap is taken", "[shares][assets]")
+{
+	AssetTestWorld w;
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+	const AssetSelection selection = RailStretches({{5, 9}, {11, 21}});
+
+	SECTION("a branch which ends in a loop stays") {
+		MakeRailNormal(w.Tile(10), CompanyID(0), TRACK_BIT_X | TRACK_BIT_LEFT, RailType(0));
+		MakeRailNormal(TileXY(10, 9), CompanyID(0), TRACK_BIT_Y, RailType(0));
+		MakeRailNormal(TileXY(10, 8), CompanyID(0), TRACK_BIT_LOWER | TRACK_BIT_LEFT, RailType(0));
+		MakeRailNormal(TileXY(11, 8), CompanyID(0), TRACK_BIT_UPPER, RailType(0));
+		MakeRailNormal(TileXY(11, 7), CompanyID(0), TRACK_BIT_RIGHT, RailType(0));
+		MakeRailNormal(TileXY(10, 7), CompanyID(0), TRACK_BIT_LOWER, RailType(0));
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK(plan.filled == std::set<TileIndex>{w.Tile(10)});
+		CHECK(plan.dead_ends == 1);
+		CHECK(plan.left_over.contains(TileXY(11, 7)));
+	}
+
+	SECTION("another track across the gap keeps it") {
+		MakeRailNormal(w.Tile(10), CompanyID(0), TRACK_BIT_CROSS, RailType(0));
+		MakeRailNormal(TileXY(10, 9), CompanyID(0), TRACK_BIT_Y, RailType(0));
+		MakeRailNormal(TileXY(10, 11), CompanyID(0), TRACK_BIT_Y, RailType(0));
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK(plan.blocked_sections == 1);
+	}
+
+	SECTION("a waypoint does not take the other track along") {
+		Waypoint *wp = Waypoint::Create(w.Tile(10));
+		wp->owner = CompanyID(0);
+		wp->facilities.Set(StationFacility::Train);
+		wp->train_station = TileArea(w.Tile(10), 1, 2);
+		MakeRailWaypoint(w.Tile(10), CompanyID(0), wp->index, Axis::X, 0, RailType(0));
+		MakeRailWaypoint(TileXY(10, 11), CompanyID(0), wp->index, Axis::X, 0, RailType(0));
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK_FALSE(plan.tiles.contains(TileXY(10, 11)));
+		CHECK(plan.blocked_sections == 1);
+		_station_pool.CleanPool();
+		w.station = nullptr;
+	}
+
+	SECTION("left over track which crosses a line with a depot is not listed") {
+		for (uint x = 8; x <= 20; x++) {
+			if (x != 10) SetTileOwner(w.Tile(x), sub);
+		}
+		MakeRailNormal(w.Tile(10), CompanyID(0), TRACK_BIT_CROSS, RailType(0));
+		const Depot *depot = Depot::Create(TileXY(10, 11));
+		MakeRailDepot(TileXY(10, 11), CompanyID(0), depot->index, DiagDirection::NW, RailType(0));
+		CHECK(FindAssetSections(CompanyID(0)).empty());
+
+		AssetSelection stale;
+		stale.sections.push_back({AssetDepartment::Rail, w.Tile(10)});
+		CHECK(PlanAssetTransfer(plan, CompanyID(0), sub, 0, stale).GetErrorMessage() == STR_ERROR_ASSET_SECTION_CHANGED);
+	}
+}
+
+TEST_CASE("Asset transfer - signals are not left looking across companies", "[shares][assets]")
+{
+	AssetTestWorld w;
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+	AddSignalDependency(SignalReference(w.Tile(9), TRACK_X), SignalReference(w.Tile(15), TRACK_X));
+	CHECK(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 12)).GetErrorMessage() == STR_ERROR_ASSET_SIGNAL_LINKS);
+	CHECK(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 21)).Succeeded());
+	FreeSignalDependencies();
+}
+
+TEST_CASE("Asset transfer - a new agreement does not let trains meet elsewhere", "[shares][assets]")
+{
+	AssetTestWorld w(3);
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	w.AddTrain(0, 18);
+	AssetTransferPlan plan;
+	/* Far from the transfer, track of the two companies meets. */
+	MakeRailNormal(TileXY(30, 20), CompanyID(0), TRACK_BIT_X, RailType(0));
+	MakeRailNormal(TileXY(31, 20), sub, TRACK_BIT_X, RailType(0));
+	REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 14)).Succeeded());
+	for (uint x : {30, 31}) {
+		Train *t = w.AddTrain(x == 30 ? 0 : 1, x);
+		t->tile = TileXY(x, 20);
+		t->y_pos = 20 * TILE_SIZE + TILE_SIZE / 2;
+		t->UpdatePosition();
+	}
+	CHECK(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 14)).GetErrorMessage() == STR_ERROR_ASSET_TRAINS_COULD_COLLIDE);
+}
+
+TEST_CASE("Asset transfer - a gap in a tramway is closed", "[shares][assets]")
+{
+	AssetTestWorld w;
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+	for (uint x = 5; x <= 9; x++) MakeRoadNormal(TileXY(x, 30), ROAD_X, INVALID_ROADTYPE, ROADTYPE_TRAM, TownID(0), CompanyID(0), CompanyID(0));
+	w[0]->infrastructure.road[ROADTYPE_TRAM] = 10;
+	AssetSelection selection;
+	AssetLandSelection &land = selection.Land(AssetDepartment::Tram);
+	land.mode = AssetSelectMode::Some;
+	land.areas.push_back({TileXY(5, 30), TileXY(6, 30), false});
+	land.areas.push_back({TileXY(8, 30), TileXY(9, 30), false});
+	REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+	CHECK(plan.filled == std::set<TileIndex>{TileXY(7, 30)});
+	CHECK((plan.tiles.at(TileXY(7, 30)) & ASSET_PART_TRAM) != 0);
+}
+
+TEST_CASE("Asset transfer - a broken selection is rejected", "[shares][assets]")
+{
+	AssetTestWorld w;
+	AssetSelection selection;
+	selection.sections.push_back({AssetDepartment::Road, w.Tile(10)});
+	std::vector<uint8_t> data;
+	selection.Serialise(BufferSerialisationRef(data));
+	DeserialisationBuffer buffer(data.data(), data.size());
+	AssetSelection loaded;
+	CHECK_FALSE(loaded.Deserialise(buffer, {}));
+	CHECK(buffer.error);
 }
 
 TEST_CASE("Asset transfer - past earnings and expenses follow the moved vehicles", "[shares][assets]")

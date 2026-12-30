@@ -65,6 +65,8 @@ struct AssetTransferPlan {
 	uint station_sections = 0; ///< Track with a station or depot which is connected to the moving track more than once.
 	uint kept_out_sections = 0; ///< Gaps which stay because an area was taken out of the selection there.
 	uint stray_sections = 0; ///< Moving track which gets the receiver no station or depot.
+	uint blocked_sections = 0; ///< Gaps which stay because other track shares a tile, bridge or waypoint with them.
+	uint stale_sections = 0; ///< Chosen sections which are no longer left over track.
 
 	Money vehicle_value = 0;        ///< What the moved vehicles sell for.
 	Money infrastructure_value = 0; ///< What building the moved property would cost now.
@@ -99,6 +101,7 @@ AssetDepartment GetAssetStationDepartment(StationID station);
 uint8_t GetAssetStationTileDepartments(TileIndex tile);
 AssetDepartment GetAssetVehicleDepartment(const struct Vehicle *v);
 std::vector<AssetTrackSection> FindAssetSections(CompanyID company);
+bool HasAssetSectionTrack(const AssetSection &section, CompanyID company);
 CommandCost PlanAssetTransfer(AssetTransferPlan &plan, CompanyID giver, CompanyID receiver, Money amount, const AssetSelection &selection, Money debt = 0);
 
 #endif /* ASSET_TRANSFER_H */

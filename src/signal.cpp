@@ -1290,6 +1290,11 @@ void FreeSignalDependencies()
 	_signal_dependencies.clear();
 }
 
+void ForEachSignalDependency(const std::function<void(const SignalReference &on, const SignalReference &dependant)> &func)
+{
+	for (const SignalDependencyRecord &record : _signal_dependencies) func(record.src, record.dependant);
+}
+
 void UpdateSignalDependency(SignalReference sr)
 {
 	Trackdir td = TrackToTrackdir(sr.track);

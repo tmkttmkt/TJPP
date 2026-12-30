@@ -41,6 +41,7 @@
 #include "share_base.h"
 #include "share_func.h"
 #include "share_gui.h"
+#include "signal_func.h"
 #include "ship.h"
 #include "station_base.h"
 #include "station_map.h"
@@ -61,6 +62,7 @@
 #include <set>
 
 #include <atomic>
+#include <unordered_set>
 
 #include "safeguards.h"
 
@@ -146,6 +148,10 @@ void AssetSelection::Serialise(BufferSerialisationRef buffer) const
 
 bool AssetSelection::Deserialise(DeserialisationBuffer &buffer, StringValidationSettings)
 {
+	auto fail = [&buffer]() {
+		buffer.RaiseRecvError();
+		return false;
+	};
 	const uint8_t first = buffer.Recv_uint8();
 	this->legacy_stops = first != ASSET_SELECTION_V2 && first != ASSET_SELECTION_V3;
 	this->fill_gaps = false;
@@ -158,10 +164,10 @@ bool AssetSelection::Deserialise(DeserialisationBuffer &buffer, StringValidation
 		}
 		land = {};
 		land.mode = static_cast<AssetSelectMode>(this->legacy_stops && i == 0 ? first : buffer.Recv_uint8());
-		if (land.mode >= AssetSelectMode::End) return false;
+		if (land.mode >= AssetSelectMode::End) return fail();
 		if (land.mode != AssetSelectMode::Some) continue;
 		const size_t count = buffer.Recv_uint16();
-		if (count > MAX_ASSET_RECTS) return false;
+		if (count > MAX_ASSET_RECTS) return fail();
 		land.areas.resize(count);
 		for (AssetArea &area : land.areas) {
 			area.start = TileIndex{buffer.Recv_uint32()};
@@ -172,22 +178,22 @@ bool AssetSelection::Deserialise(DeserialisationBuffer &buffer, StringValidation
 	for (AssetVehicleSelection &vehicles : this->vehicles) {
 		vehicles = {};
 		vehicles.mode = static_cast<AssetSelectMode>(buffer.Recv_uint8());
-		if (vehicles.mode >= AssetSelectMode::End) return false;
+		if (vehicles.mode >= AssetSelectMode::End) return fail();
 		if (vehicles.mode != AssetSelectMode::Some) continue;
 		vehicles.ungrouped = buffer.Recv_uint8() != 0;
 		const size_t count = buffer.Recv_uint16();
-		if (count > MAX_ASSET_GROUPS) return false;
+		if (count > MAX_ASSET_GROUPS) return fail();
 		vehicles.groups.resize(count);
 		for (GroupID &group : vehicles.groups) group = GroupID{static_cast<GroupID::BaseType>(buffer.Recv_uint32())};
 	}
 	if (first != ASSET_SELECTION_V3) return true;
 	this->fill_gaps = buffer.Recv_uint8() != 0;
 	const size_t count = buffer.Recv_uint16();
-	if (count > MAX_ASSET_SECTIONS) return false;
+	if (count > MAX_ASSET_SECTIONS) return fail();
 	this->sections.resize(count);
 	for (AssetSection &section : this->sections) {
 		section.department = static_cast<AssetDepartment>(buffer.Recv_uint8());
-		if (section.department != AssetDepartment::Rail && section.department != AssetDepartment::Tram) return false;
+		if (section.department != AssetDepartment::Rail && section.department != AssetDepartment::Tram) return fail();
 		section.tile = TileIndex{buffer.Recv_uint32()};
 	}
 	return true;
@@ -505,6 +511,12 @@ static TrackdirBits GetRailTrackdirs(TileIndex tile)
 	return GetTileTrackStatus(tile, TransportType::Rail, 0).trackdirs;
 }
 
+/** Whether a side of a tile leads into the bridge or tunnel which starts there. */
+static bool IsAssetLinkSide(TileIndex tile, DiagDirection side)
+{
+	return IsTileType(tile, TileType::TunnelBridge) && GetTunnelBridgeDirection(tile) == side;
+}
+
 /**
  * Call a function for every tile whose track continues the track of a tile.
  * Signals, track types and the direction of travel are not looked at.
@@ -519,13 +531,15 @@ static void ForEachRailNeighbour(TileIndex tile, F func)
 		SetBit(seen, to_underlying(exit));
 
 		TileIndex next;
-		if (IsTileType(tile, TileType::TunnelBridge) && GetTunnelBridgeDirection(tile) == exit) {
+		if (IsAssetLinkSide(tile, exit)) {
 			next = GetOtherTunnelBridgeEnd(tile);
 		} else {
 			if (IsRailDepotTile(tile) && GetRailDepotDirection(tile) != exit) continue;
 			next = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(exit));
 			if (next == INVALID_TILE || !IsValidTile(next)) continue;
 			if (IsRailDepotTile(next) && GetRailDepotDirection(next) != ReverseDiagDir(exit)) continue;
+			/* A bridge or tunnel cannot be entered from behind: from below the bridge, or from above the tunnel. */
+			if (IsAssetLinkSide(next, ReverseDiagDir(exit))) continue;
 			if ((GetRailTrackdirs(next) & DiagdirReachesTrackdirs(exit)) == TRACKDIR_BIT_NONE) continue;
 		}
 		func(next);
@@ -541,120 +555,302 @@ static uint8_t GetAssetTrackPart(AssetDepartment d)
 	return d == AssetDepartment::Rail ? ASSET_PART_TILE : ASSET_PART_TRAM;
 }
 
+/** Whether a tile is of a kind which can have track. */
+static bool MayHaveAssetTrack(TileIndex tile)
+{
+	const TileType type = GetTileType(tile);
+	return type == TileType::Railway || type == TileType::Road || type == TileType::Station || type == TileType::TunnelBridge;
+}
+
 /** Owner of the track of a department on a tile, or #INVALID_OWNER if there is none. */
 static Owner GetAssetTrackOwner(TileIndex tile, AssetDepartment d)
 {
+	if (!MayHaveAssetTrack(tile)) return INVALID_OWNER;
 	if (d == AssetDepartment::Rail) return GetRailTrackdirs(tile) == TRACKDIR_BIT_NONE ? INVALID_OWNER : GetTileOwner(tile);
 	return MayHaveRoad(tile) && HasTileRoadType(tile, RoadTramType::Tram) ? GetRoadOwner(tile, RoadTramType::Tram) : INVALID_OWNER;
 }
 
-/** Call a function for every tile where the track of a department goes on from a tile. */
-template <typename F>
-static void ForEachAssetTrackNeighbour(TileIndex tile, AssetDepartment d, F func)
-{
-	if (d == AssetDepartment::Rail) {
-		ForEachRailNeighbour(tile, func);
-		return;
-	}
+/**
+ * One piece of track across a tile, between two points. Segments are connected where they share a point: an edge
+ * between two tiles, the way through a bridge or tunnel, or the middle of a tile with a tramway.
+ */
+struct AssetSegment {
+	TileIndex tile{};  ///< The tile.
+	uint8_t id = 0;    ///< Which piece of the tile: the track of a railway, the direction of a tramway.
+	std::array<DiagDirection, 2> sides{DiagDirection::Invalid, DiagDirection::Invalid}; ///< Side of each point, if it is on one.
+	std::array<uint64_t, 2> points{}; ///< The two points.
 
-	const RoadBits bits = GetAnyRoadBits(tile, RoadTramType::Tram);
-	const bool structure = IsTileType(tile, TileType::TunnelBridge);
-	if (structure) {
-		const TileIndex other = GetOtherTunnelBridgeEnd(tile);
-		if (GetAssetTrackOwner(other, d) != INVALID_OWNER) func(other);
+	uint64_t Key() const { return static_cast<uint64_t>(this->tile.base()) * 8 + this->id; }
+};
+
+/** A number for a point, see #AssetSegment. */
+static uint64_t GetAssetPoint(uint x, uint y, uint kind)
+{
+	return static_cast<uint64_t>(y) << 32 | static_cast<uint64_t>(x) << 3 | kind;
+}
+
+/** The point on a side of a tile. */
+static uint64_t GetAssetSidePoint(TileIndex tile, DiagDirection side)
+{
+	if (IsAssetLinkSide(tile, side)) {
+		const TileIndex first = std::min(tile, GetOtherTunnelBridgeEnd(tile));
+		return GetAssetPoint(TileX(first), TileY(first), 2);
 	}
-	for (DiagDirection dir = DiagDirection::Begin; dir < DiagDirection::End; dir++) {
-		if ((bits & DiagDirToRoadBits(dir)) == RoadBits{}) continue;
-		if (structure && dir == GetTunnelBridgeDirection(tile)) continue;
-		const TileIndex next = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(dir));
-		if (next == INVALID_TILE || !IsValidTile(next) || GetAssetTrackOwner(next, d) == INVALID_OWNER) continue;
-		if ((GetAnyRoadBits(next, RoadTramType::Tram) & DiagDirToRoadBits(ReverseDiagDir(dir))) == RoadBits{}) continue;
-		func(next);
+	const uint x = TileX(tile);
+	const uint y = TileY(tile);
+	switch (side) {
+		case DiagDirection::NE: return GetAssetPoint(x, y, 0);
+		case DiagDirection::SW: return GetAssetPoint(x + 1, y, 0);
+		case DiagDirection::NW: return GetAssetPoint(x, y, 1);
+		case DiagDirection::SE: return GetAssetPoint(x, y + 1, 1);
+		default: NOT_REACHED();
 	}
 }
 
-/** Test whether track has something which it is there for: a station, a stop or a depot. Waypoints are not. */
-static bool HasAssetFacility(TileIndex tile, AssetDepartment d)
+/** Call a function for every segment of a department on a tile. */
+template <typename F>
+static void ForEachAssetSegment(TileIndex tile, AssetDepartment d, F func)
 {
-	if (d == AssetDepartment::Rail) return IsRailDepotTile(tile) || IsRailStationTile(tile);
-	return IsRoadDepotTile(tile) || (IsTileType(tile, TileType::Station) && !IsRoadWaypoint(tile));
+	if (!MayHaveAssetTrack(tile)) return;
+	AssetSegment segment;
+	segment.tile = tile;
+
+	if (d == AssetDepartment::Rail) {
+		const TrackdirBits trackdirs = GetRailTrackdirs(tile);
+		if (trackdirs == TRACKDIR_BIT_NONE) return;
+		for (Track track : SetTrackBitIterator(TrackdirBitsToTrackBits(trackdirs))) {
+			const Trackdir td = TrackToTrackdir(track);
+			const std::array<DiagDirection, 2> exits{TrackdirToExitdir(td), TrackdirToExitdir(ReverseTrackdir(td))};
+			segment.id = static_cast<uint8_t>(track);
+			for (uint i = 0; i < 2; i++) {
+				if (IsRailDepotTile(tile) && exits[i] != GetRailDepotDirection(tile)) {
+					/* The back of a depot leads nowhere. */
+					segment.sides[i] = DiagDirection::Invalid;
+					segment.points[i] = GetAssetPoint(TileX(tile), TileY(tile), 4);
+				} else {
+					segment.sides[i] = exits[i];
+					segment.points[i] = GetAssetSidePoint(tile, exits[i]);
+				}
+			}
+			func(segment);
+		}
+		return;
+	}
+
+	if (!MayHaveRoad(tile) || !HasTileRoadType(tile, RoadTramType::Tram)) return;
+	/* A custom bridge head only leads over the bridge if it has the road piece for it. */
+	const bool straight = IsTileType(tile, TileType::TunnelBridge) && !IsRoadCustomBridgeHeadTile(tile);
+	const RoadBits bits = GetAnyRoadBits(tile, RoadTramType::Tram, straight);
+	for (DiagDirection dir = DiagDirection::Begin; dir < DiagDirection::End; dir++) {
+		if ((bits & DiagDirToRoadBits(dir)) == RoadBits{}) continue;
+		segment.id = static_cast<uint8_t>(to_underlying(dir));
+		segment.sides = {DiagDirection::Invalid, dir};
+		segment.points = {GetAssetPoint(TileX(tile), TileY(tile), 3), GetAssetSidePoint(tile, dir)};
+		func(segment);
+	}
+}
+
+/** Call a function for every segment which shares a point with a segment. */
+template <typename F>
+static void ForEachAssetJoin(const AssetSegment &segment, uint end, AssetDepartment d, F func)
+{
+	const uint64_t point = segment.points[end];
+	auto match = [&](TileIndex tile) {
+		ForEachAssetSegment(tile, d, [&](const AssetSegment &other) {
+			if (other.Key() != segment.Key() && (other.points[0] == point || other.points[1] == point)) func(other);
+		});
+	};
+
+	match(segment.tile);
+	const DiagDirection side = segment.sides[end];
+	if (side == DiagDirection::Invalid) return;
+	if (IsAssetLinkSide(segment.tile, side)) {
+		match(GetOtherTunnelBridgeEnd(segment.tile));
+		return;
+	}
+	const TileIndex next = AddTileIndexDiffCWrap(segment.tile, TileIndexDiffCByDiagDir(side));
+	if (next != INVALID_TILE && IsValidTile(next)) match(next);
+}
+
+/** Test whether a company has something on a tile which its track is there for: a station, a stop or a depot. */
+static bool HasAssetFacility(TileIndex tile, AssetDepartment d, CompanyID company)
+{
+	const bool facility = d == AssetDepartment::Rail ? IsRailDepotTile(tile) || IsRailStationTile(tile) :
+			IsRoadDepotTile(tile) || (IsTileType(tile, TileType::Station) && !IsRoadWaypoint(tile));
+	return facility && IsTileOwner(tile, company);
 }
 
 /** A connected piece of the track of one company which does not move. */
 struct AssetPiece {
-	std::vector<TileIndex> tiles; ///< Its tiles.
-	std::set<TileIndex> moving;   ///< Moving tiles it is connected to.
-	std::map<CompanyID, std::set<TileIndex>> others; ///< Tiles of other companies it is connected to.
-	std::set<TileIndex> border;   ///< Its own tiles which have such a connection.
-	bool facility = false;        ///< Whether it has a station or depot.
+	std::vector<AssetSegment> segments; ///< Its segments.
+	std::set<uint64_t> moving;          ///< Points where it meets moving track.
+	std::map<CompanyID, std::set<uint64_t>> others; ///< Points where it meets track of other companies.
+	std::set<TileIndex> moving_border;  ///< Its own tiles which meet moving track.
+	bool facility = false;              ///< Whether it has a station or depot.
 
-	/** Number of tiles of a company it is connected to. */
-	size_t CountOf(CompanyID company) const
+	void InsertTiles(std::set<TileIndex> &tiles) const
 	{
-		auto it = this->others.find(company);
-		return it == this->others.end() ? 0 : it->second.size();
+		for (const AssetSegment &segment : this->segments) tiles.insert(segment.tile);
 	}
 };
 
 /**
- * Follow the track of a company from a tile.
- * @param start Tile of the company.
+ * Follow the track of a company from a segment.
+ * @param start Segment of the company.
  * @param d Department of the track.
  * @param owner The company.
- * @param[in,out] visited Tiles which belong to a piece already.
  * @param moves Test whether the track of a tile is moving. Such tiles are not part of the piece.
+ * @param[in,out] visited Segments which belong to a piece already.
  */
 template <typename F>
-static AssetPiece CollectAssetPiece(TileIndex start, AssetDepartment d, CompanyID owner, std::vector<bool> &visited, F moves)
+static AssetPiece CollectAssetPiece(const AssetSegment &start, AssetDepartment d, CompanyID owner, F moves, std::unordered_set<uint64_t> &visited)
 {
 	AssetPiece piece;
-	std::vector<TileIndex> todo{start};
-	visited[start.base()] = true;
+	std::vector<AssetSegment> todo{start};
+	visited.insert(start.Key());
 	while (!todo.empty()) {
-		const TileIndex tile = todo.back();
+		const AssetSegment segment = todo.back();
 		todo.pop_back();
-		piece.tiles.push_back(tile);
-		if (HasAssetFacility(tile, d)) piece.facility = true;
-		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
-			const Owner other = GetAssetTrackOwner(next, d);
-			if (other == INVALID_OWNER) return;
-			if (moves(next)) {
-				piece.moving.insert(next);
-				piece.border.insert(tile);
-			} else if (other == owner) {
-				if (!visited[next.base()]) {
-					visited[next.base()] = true;
-					todo.push_back(next);
+		piece.segments.push_back(segment);
+		if (HasAssetFacility(segment.tile, d, owner)) piece.facility = true;
+		for (uint end = 0; end < 2; end++) {
+			ForEachAssetJoin(segment, end, d, [&](const AssetSegment &next) {
+				if (moves(next.tile)) {
+					piece.moving.insert(segment.points[end]);
+					piece.moving_border.insert(segment.tile);
+					return;
 				}
-			} else if (Company::IsValidID(other)) {
-				piece.others[other].insert(next);
-				piece.border.insert(tile);
-			}
-		});
+				const Owner other = GetAssetTrackOwner(next.tile, d);
+				if (other == owner) {
+					if (visited.insert(next.Key()).second) todo.push_back(next);
+				} else if (Company::IsValidID(other)) {
+					piece.others[other].insert(segment.points[end]);
+				}
+			});
+		}
 	}
 	return piece;
 }
 
-/** The tiles of a piece which lie on the way between its connections, without those of its dead ends. */
-static std::set<TileIndex> FindAssetLinks(const AssetPiece &piece, AssetDepartment d, const std::set<TileIndex> &ends)
+/**
+ * The segments of a piece which lie on a way from one of its ends to another one: those in a common cycle with a point
+ * which stands for all ends. Dead ends, and loops which hang on a single point, are not among them.
+ */
+static std::vector<AssetSegment> FindAssetLinks(const AssetPiece &piece, const std::set<uint64_t> &ends)
 {
-	std::set<TileIndex> keep(piece.tiles.begin(), piece.tiles.end());
-	std::vector<TileIndex> todo = piece.tiles;
-	while (!todo.empty()) {
-		const TileIndex tile = todo.back();
-		todo.pop_back();
-		if (!keep.contains(tile)) continue;
-		uint ways = 0;
-		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
-			if (keep.contains(next) || ends.contains(next)) ways++;
-		});
-		if (ways > 1) continue;
-		keep.erase(tile);
-		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
-			if (keep.contains(next)) todo.push_back(next);
-		});
+	/* The graph of the points; point 0 is joined to every end. */
+	std::map<uint64_t, uint> index;
+	std::vector<std::vector<std::pair<uint, uint>>> joins(1); // Other point and edge.
+	uint edges = 0;
+	auto vertex = [&](uint64_t point) {
+		auto [it, added] = index.try_emplace(point, static_cast<uint>(joins.size()));
+		if (added) joins.emplace_back();
+		return it->second;
+	};
+	auto connect = [&](uint a, uint b) {
+		joins[a].emplace_back(b, edges);
+		joins[b].emplace_back(a, edges);
+		edges++;
+	};
+	for (const AssetSegment &segment : piece.segments) {
+		const uint a = vertex(segment.points[0]);
+		connect(a, vertex(segment.points[1]));
 	}
-	return keep;
+	for (uint64_t end : ends) connect(0, vertex(end));
+
+	/* Biconnected components, without recursion as pieces can be long. */
+	struct Frame {
+		uint at;   ///< Point.
+		uint via;  ///< Edge it was reached by.
+		uint next; ///< Next of its edges to look at.
+	};
+	std::vector<uint> depth(joins.size(), 0), low(joins.size(), 0);
+	std::vector<uint> path; // Edges of the blocks which are not complete.
+	std::vector<Frame> frames{{0, UINT_MAX, 0}};
+	std::vector<AssetSegment> result;
+	uint time = 1;
+	depth[0] = low[0] = time;
+	while (!frames.empty()) {
+		Frame &frame = frames.back();
+		if (frame.next < joins[frame.at].size()) {
+			const auto [to, edge] = joins[frame.at][frame.next++];
+			if (edge == frame.via) continue;
+			if (depth[to] == 0) {
+				depth[to] = low[to] = ++time;
+				path.push_back(edge);
+				frames.push_back({to, edge, 0});
+			} else if (depth[to] < depth[frame.at]) {
+				path.push_back(edge);
+				low[frame.at] = std::min(low[frame.at], depth[to]);
+			}
+			continue;
+		}
+
+		const Frame done = frame;
+		frames.pop_back();
+		if (frames.empty()) break;
+		const uint parent = frames.back().at;
+		low[parent] = std::min(low[parent], low[done.at]);
+		if (low[done.at] < depth[parent]) continue;
+
+		auto from = path.end();
+		do { --from; } while (*from != done.via);
+		if (path.end() - from > 1 && std::any_of(from, path.end(), [&](uint e) { return e >= piece.segments.size(); })) {
+			for (auto it = from; it != path.end(); ++it) {
+				if (*it < piece.segments.size()) result.push_back(piece.segments[*it]);
+			}
+		}
+		path.erase(from, path.end());
+	}
+	return result;
+}
+
+/** The tiles which only move together with a tile: both ends of a bridge or tunnel, and all of a waypoint. */
+static std::vector<TileIndex> GetAssetUnit(TileIndex tile, CompanyID giver)
+{
+	if (IsTileType(tile, TileType::TunnelBridge)) return {tile, GetOtherTunnelBridgeEnd(tile)};
+	if (IsTileType(tile, TileType::Station)) {
+		const BaseStation *st = BaseStation::GetByTile(tile);
+		if (st->owner == giver && !Station::IsExpected(st)) {
+			const Waypoint *wp = Waypoint::From(st);
+			std::vector<TileIndex> result{tile};
+			for (const TileArea &area : {wp->train_station, wp->road_waypoint_area}) {
+				if (area.tile == INVALID_TILE) continue;
+				for (TileIndex part : area) {
+					if (part != tile && IsTileType(part, TileType::Station) && GetStationIndex(part) == wp->index) result.push_back(part);
+				}
+			}
+			return result;
+		}
+	}
+	return {tile};
+}
+
+/**
+ * Test whether all of a tile may go with the given segments: one of them is on it, and every other segment of the
+ * company on the tile is joined to one of them there. A second track across the tile would be taken along otherwise.
+ */
+static bool IsAssetTileCovered(TileIndex tile, AssetDepartment d, CompanyID owner, const std::unordered_set<uint64_t> &going)
+{
+	if (GetAssetTrackOwner(tile, d) != owner) return true;
+	std::vector<AssetSegment> waiting;
+	std::set<uint64_t> points;
+	ForEachAssetSegment(tile, d, [&](const AssetSegment &segment) {
+		if (going.contains(segment.Key())) {
+			points.insert(segment.points.begin(), segment.points.end());
+		} else {
+			waiting.push_back(segment);
+		}
+	});
+	if (points.empty()) return false;
+	for (;;) {
+		const size_t removed = std::erase_if(waiting, [&](const AssetSegment &segment) {
+			if (!points.contains(segment.points[0]) && !points.contains(segment.points[1])) return false;
+			points.insert(segment.points.begin(), segment.points.end());
+			return true;
+		});
+		if (removed == 0) return waiting.empty();
+	}
 }
 
 /** Add the track of a department on a tile of the giver to the plan. */
@@ -680,41 +876,75 @@ static void AddAssetTrackTile(AssetTransferPlan &plan, TileIndex tile, AssetDepa
 /** Add tiles of track to the plan. A waypoint among them moves as a whole, like every station. */
 static void AddAssetTrack(AssetTransferPlan &plan, const std::set<TileIndex> &tiles, AssetDepartment d)
 {
-	std::set<StationID> waypoints;
 	for (TileIndex tile : tiles) {
-		if (!IsTileType(tile, TileType::Station)) {
-			AddAssetTrackTile(plan, tile, d);
-			continue;
-		}
-		const BaseStation *st = BaseStation::GetByTile(tile);
-		if (st->owner != plan.giver) {
-			/* A drive-through stop of somebody else on the own tram track. */
-			AddAssetTrackTile(plan, tile, d);
-		} else if (!Station::IsExpected(st)) {
-			waypoints.insert(st->index);
-		}
-	}
-
-	for (StationID id : waypoints) {
-		const Waypoint *wp = Waypoint::Get(id);
-		for (const TileArea &area : {wp->train_station, wp->road_waypoint_area}) {
-			if (area.tile == INVALID_TILE) continue;
-			for (TileIndex tile : area) {
-				if (IsTileType(tile, TileType::Station) && GetStationIndex(tile) == id) plan.tiles[tile] |= ASSET_PART_TILE;
+		if (IsTileType(tile, TileType::Station)) {
+			const BaseStation *st = BaseStation::GetByTile(tile);
+			if (st->owner == plan.giver && !Station::IsExpected(st)) {
+				auto it = std::ranges::lower_bound(plan.stations, st->index, {}, &AssetStation::station);
+				if (it == plan.stations.end() || it->station != st->index) {
+					it = plan.stations.insert(it, {st->index, GetAssetStationDepartment(st->index), false, 0});
+				}
+				it->moves = true;
+				SetBit(it->departments, to_underlying(d));
+				plan.tiles[tile] |= ASSET_PART_TILE;
 			}
 		}
-		for (TileIndex tile : tiles) {
-			if (IsTileType(tile, TileType::Station) && GetStationIndex(tile) == id) AddAssetTrackTile(plan, tile, d);
-		}
-
-		auto it = std::ranges::lower_bound(plan.stations, id, {}, &AssetStation::station);
-		if (it == plan.stations.end() || it->station != id) {
-			it = plan.stations.insert(it, {id, GetAssetStationDepartment(id), false, 0});
-		}
-		it->moves = true;
-		SetBit(it->departments, to_underlying(d));
+		if (GetAssetTrackOwner(tile, d) == plan.giver) AddAssetTrackTile(plan, tile, d);
 	}
 }
+
+/** A section of track together with all other track which has to move with it. */
+struct AssetWholeSection {
+	std::set<TileIndex> tiles; ///< Its tiles.
+	std::map<CompanyID, std::set<uint64_t>> others; ///< Points where it meets track of other companies.
+	bool facility = false; ///< Whether it has a station or depot.
+
+	/** Whether it is track without station or depot which others are connected to in two places or more. */
+	bool IsLeftOver() const
+	{
+		size_t ends = 0;
+		for (const auto &[company, points] : this->others) ends += points.size();
+		return !this->facility && ends >= 2;
+	}
+};
+
+static AssetWholeSection CollectAssetSection(TileIndex start, AssetDepartment d, CompanyID owner, std::unordered_set<uint64_t> &visited)
+{
+	AssetWholeSection result;
+	std::vector<TileIndex> todo{start};
+	std::set<TileIndex> seen{start};
+	while (!todo.empty()) {
+		const TileIndex tile = todo.back();
+		todo.pop_back();
+		if (GetAssetTrackOwner(tile, d) != owner) continue;
+		ForEachAssetSegment(tile, d, [&](const AssetSegment &segment) {
+			if (visited.contains(segment.Key())) return;
+			const AssetPiece piece = CollectAssetPiece(segment, d, owner, [](TileIndex) { return false; }, visited);
+			if (piece.facility) result.facility = true;
+			for (const auto &[company, points] : piece.others) result.others[company].insert(points.begin(), points.end());
+			for (const AssetSegment &part : piece.segments) {
+				for (TileIndex unit : GetAssetUnit(part.tile, owner)) {
+					result.tiles.insert(unit);
+					if (seen.insert(unit).second) todo.push_back(unit);
+				}
+			}
+		});
+	}
+	return result;
+}
+
+/** Test whether a company still has the track of a chosen section. */
+bool HasAssetSectionTrack(const AssetSection &section, CompanyID company)
+{
+	return section.tile.base() < Map::Size() && GetAssetTrackOwner(section.tile, section.department) == company;
+}
+
+/** Track which closes a gap, if all of its tiles may move. */
+struct AssetGap {
+	std::vector<uint64_t> segments; ///< Keys of the segments on the way.
+	std::set<TileIndex> tiles;      ///< Tiles which would move.
+	std::set<TileIndex> piece;      ///< The whole piece, to show it when it stays.
+};
 
 /**
  * Add the chosen sections of track, close the gaps which the selection would leave, and note the other track which is
@@ -738,13 +968,15 @@ static void PlanAssetTrack(AssetTransferPlan &plan, const AssetSelection &select
 			return result;
 		};
 
-		std::vector<bool> chosen;
 		for (const AssetSection &section : selection.sections) {
-			if (section.department != d || section.tile.base() >= Map::Size() || GetAssetTrackOwner(section.tile, d) != giver || moves(section.tile)) continue;
-			if (chosen.empty()) chosen.resize(Map::Size(), false);
-			if (chosen[section.tile.base()]) continue;
-			const AssetPiece piece = CollectAssetPiece(section.tile, d, giver, chosen, moves);
-			if (!piece.facility) AddAssetTrack(plan, {piece.tiles.begin(), piece.tiles.end()}, d);
+			if (section.department != d || !HasAssetSectionTrack(section, giver)) continue;
+			std::unordered_set<uint64_t> visited;
+			const AssetWholeSection whole = CollectAssetSection(section.tile, d, giver, visited);
+			if (whole.IsLeftOver()) {
+				AddAssetTrack(plan, whole.tiles, d);
+			} else {
+				plan.stale_sections++;
+			}
 		}
 
 		/* Closing gaps changes which track is cut off, so look again until nothing is added. */
@@ -752,41 +984,75 @@ static void PlanAssetTrack(AssetTransferPlan &plan, const AssetSelection &select
 			const std::vector<TileIndex> moving = get_moving();
 			if (moving.empty()) break;
 
-			std::vector<bool> visited(Map::Size(), false);
-			std::set<TileIndex> add, left_over;
-			uint open_gaps = 0, dead_ends = 0, shared = 0, stations = 0, kept_out = 0;
+			std::unordered_set<uint64_t> visited;
+			std::vector<AssetGap> gaps;
+			std::set<TileIndex> left_over;
+			uint open_gaps = 0, dead_ends = 0, shared = 0, stations = 0, kept_out = 0, blocked = 0;
+
+			auto look_at = [&](const AssetSegment &start) {
+				if (moves(start.tile) || visited.contains(start.Key()) || GetAssetTrackOwner(start.tile, d) != giver) return;
+				const AssetPiece piece = CollectAssetPiece(start, d, giver, moves, visited);
+				if (piece.facility) {
+					if (piece.moving.size() >= 2) {
+						stations++;
+						left_over.insert(piece.moving_border.begin(), piece.moving_border.end());
+					}
+					return;
+				}
+				if (std::ranges::any_of(piece.others, [&](const auto &o) { return o.first != receiver; })) {
+					shared++;
+					piece.InsertTiles(left_over);
+					return;
+				}
+				std::set<uint64_t> ends = piece.moving;
+				if (auto it = piece.others.find(receiver); it != piece.others.end()) ends.insert(it->second.begin(), it->second.end());
+				const std::vector<AssetSegment> links = ends.size() >= 2 ? FindAssetLinks(piece, ends) : std::vector<AssetSegment>{};
+				if (links.empty()) {
+					dead_ends++;
+					piece.InsertTiles(left_over);
+					return;
+				}
+				AssetGap gap;
+				piece.InsertTiles(gap.piece);
+				for (const AssetSegment &segment : links) {
+					gap.segments.push_back(segment.Key());
+					for (TileIndex tile : GetAssetUnit(segment.tile, giver)) gap.tiles.insert(tile);
+				}
+				if (std::ranges::any_of(gap.tiles, [&](TileIndex tile) { return selection.IsTileSubtracted(d, tile); })) {
+					kept_out++;
+					piece.InsertTiles(left_over);
+					return;
+				}
+				gaps.push_back(std::move(gap));
+			};
 			for (TileIndex from : moving) {
-				ForEachAssetTrackNeighbour(from, d, [&](TileIndex next) {
-					if (visited[next.base()] || GetAssetTrackOwner(next, d) != giver || moves(next)) return;
-					const AssetPiece piece = CollectAssetPiece(next, d, giver, visited, moves);
-					const size_t ends = piece.moving.size() + piece.CountOf(receiver);
-					if (piece.facility) {
-						if (ends >= 2) {
-							stations++;
-							left_over.insert(piece.border.begin(), piece.border.end());
-						}
-						return;
-					}
-					const bool third_party = std::ranges::any_of(piece.others, [&](const auto &o) { return o.first != receiver; });
-					if (!third_party && ends >= 2) {
-						std::set<TileIndex> connections = piece.moving;
-						if (auto it = piece.others.find(receiver); it != piece.others.end()) connections.insert(it->second.begin(), it->second.end());
-						const std::set<TileIndex> links = FindAssetLinks(piece, d, connections);
-						if (std::ranges::any_of(links, [&](TileIndex tile) { return selection.IsTileSubtracted(d, tile); })) {
-							kept_out++;
-						} else if (selection.fill_gaps) {
-							add.insert(links.begin(), links.end());
-							return;
-						} else {
-							open_gaps++;
-						}
-					} else if (third_party) {
-						shared++;
-					} else {
-						dead_ends++;
-					}
-					left_over.insert(piece.tiles.begin(), piece.tiles.end());
+				ForEachAssetSegment(from, d, [&](const AssetSegment &segment) {
+					for (uint end = 0; end < 2; end++) ForEachAssetJoin(segment, end, d, look_at);
 				});
+			}
+
+			/* A gap can only be closed if nothing else has to come along. Leaving one open can block another one. */
+			for (bool changed = true; changed; ) {
+				changed = false;
+				std::unordered_set<uint64_t> going;
+				for (const AssetGap &gap : gaps) going.insert(gap.segments.begin(), gap.segments.end());
+				const size_t removed = std::erase_if(gaps, [&](const AssetGap &gap) {
+					if (std::ranges::all_of(gap.tiles, [&](TileIndex tile) { return IsAssetTileCovered(tile, d, giver, going); })) return false;
+					blocked++;
+					left_over.insert(gap.piece.begin(), gap.piece.end());
+					return true;
+				});
+				changed = removed != 0;
+			}
+
+			std::set<TileIndex> add;
+			for (const AssetGap &gap : gaps) {
+				if (selection.fill_gaps) {
+					add.insert(gap.tiles.begin(), gap.tiles.end());
+				} else {
+					open_gaps++;
+					left_over.insert(gap.piece.begin(), gap.piece.end());
+				}
 			}
 
 			if (add.empty()) {
@@ -795,34 +1061,42 @@ static void PlanAssetTrack(AssetTransferPlan &plan, const AssetSelection &select
 				plan.shared_sections += shared;
 				plan.station_sections += stations;
 				plan.kept_out_sections += kept_out;
+				plan.blocked_sections += blocked;
 				plan.left_over.insert(left_over.begin(), left_over.end());
 				break;
 			}
+			for (TileIndex tile : add) {
+				if (!plan.tiles.contains(tile)) plan.filled.insert(tile);
+			}
 			AddAssetTrack(plan, add, d);
-			plan.filled.insert(add.begin(), add.end());
 		}
 
 		/* Moving track which, together with the track of the receiver, leads to no station or depot. */
 		const std::vector<TileIndex> moving = get_moving();
-		if (moving.empty()) continue;
-		std::vector<bool> visited(Map::Size(), false);
-		for (TileIndex start : moving) {
-			if (visited[start.base()]) continue;
-			visited[start.base()] = true;
-			std::vector<TileIndex> todo{start};
-			bool facility = false;
-			while (!todo.empty()) {
-				const TileIndex tile = todo.back();
-				todo.pop_back();
-				if (HasAssetFacility(tile, d)) facility = true;
-				ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
-					if (visited[next.base()]) return;
-					if (!moves(next) && (!Company::IsValidID(receiver) || GetAssetTrackOwner(next, d) != receiver)) return;
-					visited[next.base()] = true;
-					todo.push_back(next);
-				});
-			}
-			if (!facility) plan.stray_sections++;
+		std::unordered_set<uint64_t> visited;
+		for (TileIndex from : moving) {
+			ForEachAssetSegment(from, d, [&](const AssetSegment &start) {
+				if (!visited.insert(start.Key()).second) return;
+				std::vector<AssetSegment> todo{start};
+				bool facility = false;
+				while (!todo.empty()) {
+					const AssetSegment segment = todo.back();
+					todo.pop_back();
+					if (moves(segment.tile)) {
+						/* The station itself may stay when only the track below it moves. */
+						if ((plan.tiles.at(segment.tile) & ASSET_PART_TILE) != 0 && HasAssetFacility(segment.tile, d, giver)) facility = true;
+					} else if (HasAssetFacility(segment.tile, d, receiver)) {
+						facility = true;
+					}
+					for (uint end = 0; end < 2; end++) {
+						ForEachAssetJoin(segment, end, d, [&](const AssetSegment &next) {
+							if (!moves(next.tile) && (!Company::IsValidID(receiver) || GetAssetTrackOwner(next.tile, d) != receiver)) return;
+							if (visited.insert(next.Key()).second) todo.push_back(next);
+						});
+					}
+				}
+				if (!facility) plan.stray_sections++;
+			});
 		}
 	}
 }
@@ -835,31 +1109,35 @@ static void PlanAssetTrack(AssetTransferPlan &plan, const AssetSelection &select
  */
 std::vector<AssetTrackSection> FindAssetSections(CompanyID company)
 {
+	std::vector<std::vector<TileIndex>> found(ASSET_MAP_PARTS);
+	ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+		for (TileIndex tile = begin; tile < end; ++tile) {
+			if (GetAssetTrackOwner(tile, AssetDepartment::Rail) == company || GetAssetTrackOwner(tile, AssetDepartment::Tram) == company) {
+				found[part].push_back(tile);
+			}
+		}
+	});
+
 	std::vector<AssetTrackSection> result;
 	for (AssetDepartment d : ASSET_TRACK_DEPARTMENTS) {
-		std::vector<std::vector<TileIndex>> found(ASSET_MAP_PARTS);
-		ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
-			for (TileIndex tile = begin; tile < end; ++tile) {
-				if (GetAssetTrackOwner(tile, d) == company) found[part].push_back(tile);
-			}
-		});
-
-		std::vector<bool> visited(Map::Size(), false);
+		std::unordered_set<uint64_t> visited;
 		for (const std::vector<TileIndex> &part : found) {
 			for (TileIndex tile : part) {
-				if (visited[tile.base()]) continue;
-				const AssetPiece piece = CollectAssetPiece(tile, d, company, visited, [](TileIndex) { return false; });
-				if (piece.facility) continue;
-				size_t ends = 0, most = 0;
+				if (GetAssetTrackOwner(tile, d) != company) continue;
+				bool fresh = false;
+				ForEachAssetSegment(tile, d, [&](const AssetSegment &segment) { fresh |= !visited.contains(segment.Key()); });
+				if (!fresh) continue;
+				const AssetWholeSection whole = CollectAssetSection(tile, d, company, visited);
+				if (!whole.IsLeftOver()) continue;
+				size_t most = 0;
 				CompanyID neighbour{};
-				for (const auto &[other, tiles] : piece.others) {
-					ends += tiles.size();
-					if (tiles.size() > most) {
-						most = tiles.size();
+				for (const auto &[other, points] : whole.others) {
+					if (points.size() > most) {
+						most = points.size();
 						neighbour = other;
 					}
 				}
-				if (ends >= 2) result.push_back({{d, tile}, static_cast<uint>(piece.tiles.size()), neighbour});
+				result.push_back({{d, tile}, static_cast<uint>(whole.tiles.size()), neighbour});
 			}
 		}
 	}
@@ -1240,6 +1518,23 @@ static bool HasTrainsInBlock(TileIndex start, CompanyID owner)
 }
 
 /**
+ * Refuse a transfer which would leave a signal program looking at the signal of another company, which signals do not
+ * allow for.
+ */
+static CommandCost CheckAssetSignalLinks(AssetTransferPlan &plan)
+{
+	const AssetAccess access(plan);
+	bool split = false;
+	ForEachSignalDependency([&](const SignalReference &on, const SignalReference &dependant) {
+		if (access.TileOwnerAfter(on.tile) == access.TileOwnerAfter(dependant.tile)) return;
+		plan.left_over.insert(on.tile);
+		plan.left_over.insert(dependant.tile);
+		split = true;
+	});
+	return split ? CommandCost(STR_ERROR_ASSET_SIGNAL_LINKS) : CommandCost();
+}
+
+/**
  * Refuse a transfer which joins track that was closed to each other while there are trains on both sides: they could
  * meet head on.
  */
@@ -1259,6 +1554,37 @@ static CommandCost CheckAssetTrainCollisions(const AssetTransferPlan &plan)
 			if (HasTrainsInBlock(tile, plan.giver) && HasTrainsInBlock(next, other)) unsafe = true;
 		});
 		if (unsafe) return CommandCost(STR_ERROR_ASSET_TRAINS_COULD_COLLIDE);
+	}
+
+	/* A new agreement also opens every other place where the tracks of the two companies meet. */
+	std::set<CompanyID> companies;
+	for (const AssetAgreement &a : plan.agreements) {
+		if (!HasBit(a.types, to_underlying(VehicleType::Train))) continue;
+		companies.insert(a.first);
+		companies.insert(a.second);
+	}
+	if (companies.empty()) return CommandCost();
+
+	std::vector<std::vector<std::pair<TileIndex, TileIndex>>> found(ASSET_MAP_PARTS);
+	ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+		for (TileIndex tile = begin; tile < end; ++tile) {
+			if (!MayHaveAssetTrack(tile) || GetRailTrackdirs(tile) == TRACKDIR_BIT_NONE || access.TileMoves(tile)) continue;
+			const Owner owner = GetTileOwner(tile);
+			if (!companies.contains(owner)) continue;
+			ForEachRailNeighbour(tile, [&](TileIndex next) {
+				if (access.TileMoves(next)) return;
+				const Owner other = GetTileOwner(next);
+				if (!Company::IsValidID(other) || HasAssetAccess(VehicleType::Train, owner, other)) return;
+				if (HasPlannedAgreement(plan, VehicleType::Train, owner, other)) found[part].emplace_back(tile, next);
+			});
+		}
+	});
+	for (const auto &part : found) {
+		for (const auto &[tile, next] : part) {
+			if (HasTrainsInBlock(tile, GetTileOwner(tile)) && HasTrainsInBlock(next, GetTileOwner(next))) {
+				return CommandCost(STR_ERROR_ASSET_TRAINS_COULD_COLLIDE);
+			}
+		}
 	}
 	return CommandCost();
 }
@@ -1341,7 +1667,7 @@ Money GetAssetTileValue(TileIndex tile, uint8_t parts)
 			if (IsRailDepot(tile)) {
 				value += _price[Price::BuildDepotTrain] + RailBuildCost(GetRailType(tile));
 			} else {
-				value += RailBuildCost(GetRailType(tile)) * static_cast<int>(CountBits(GetTrackBits(tile)));
+				for (Track track : SetTrackBitIterator(GetTrackBits(tile))) value += RailBuildCost(GetRailTypeByTrack(tile, track));
 				/* A track is paid once for its signals, whether they face one way or both. */
 				for (Track track : SetTrackBitIterator(GetTrackBits(tile))) {
 					if (HasSignalOnTrack(tile, track)) value += _price[Price::BuildSignals];
@@ -1462,8 +1788,12 @@ static Money GetRailRemovalValue(TileIndex tile)
 	uint pieces = 1;
 	switch (GetTileType(tile)) {
 		case TileType::Railway:
+			if (IsPlainRail(tile)) {
+				Money value = 0;
+				for (Track track : SetTrackBitIterator(GetTrackBits(tile))) value += std::max<Money>(-RailClearCost(GetRailTypeByTrack(tile, track)), 0);
+				return value;
+			}
 			rt = GetRailType(tile);
-			if (IsPlainRail(tile)) pieces = CountBits(GetTrackBits(tile));
 			break;
 		case TileType::Road:
 			if (!IsLevelCrossing(tile)) return 0;
@@ -1503,6 +1833,19 @@ static uint64_t GetAssetSignature(const AssetTransferPlan &plan)
 		AddAssetHash(hash, tile.base());
 		AddAssetHash(hash, parts);
 		AddAssetHash(hash, to_underlying(GetTileType(tile)));
+		const TrackdirBits trackdirs = GetRailTrackdirs(tile);
+		if (trackdirs != TRACKDIR_BIT_NONE) {
+			const TrackBits tracks = TrackdirBitsToTrackBits(trackdirs);
+			AddAssetHash(hash, static_cast<uint64_t>(tracks));
+			for (Track track : SetTrackBitIterator(tracks)) AddAssetHash(hash, static_cast<uint64_t>(GetRailTypeByTrack(tile, track)));
+		}
+		if (MayHaveRoad(tile)) {
+			for (RoadTramType rtt : ROADTRAMTYPES_ALL) {
+				if (!HasTileRoadType(tile, rtt)) continue;
+				AddAssetHash(hash, static_cast<uint64_t>(GetRoadType(tile, rtt)));
+				AddAssetHash(hash, GetAnyRoadBits(tile, rtt).base());
+			}
+		}
 		if (IsTileType(tile, TileType::Railway)) {
 			AddAssetHash(hash, GetRailType(tile));
 			if (IsPlainRail(tile)) AddAssetHash(hash, GetTrackBits(tile));
@@ -1661,6 +2004,7 @@ static CommandCost PlanAsset(AssetTransferPlan &plan, AssetVehicles &vehicles, C
 	PlanAssetTrack(plan, selection);
 	CommandCost ret = PlanAssetVehicles(plan, vehicles, selection);
 	if (ret.Failed()) return ret;
+	if (plan.stale_sections != 0) return CommandCost(STR_ERROR_ASSET_SECTION_CHANGED);
 	if (plan.IsEmpty()) return CommandCost(STR_ERROR_ASSET_NOTHING_SELECTED);
 	plan.signature = GetAssetSignature(plan);
 
@@ -1679,6 +2023,8 @@ static CommandCost PlanAsset(AssetTransferPlan &plan, AssetVehicles &vehicles, C
 	ret = CheckAssetLimits(plan, vehicles);
 	if (ret.Failed()) return ret;
 	ret = CheckAssetTrainCollisions(plan);
+	if (ret.Failed()) return ret;
+	ret = CheckAssetSignalLinks(plan);
 	if (ret.Failed()) return ret;
 	return CheckAssetMoney(plan, vehicles, amount);
 }

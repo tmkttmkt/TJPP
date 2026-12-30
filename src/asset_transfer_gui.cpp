@@ -107,6 +107,8 @@ struct AssetTransferWindow : Window {
 	std::vector<AssetListRow> rows;
 	std::vector<GroupID> dropdown_groups;
 	std::vector<AssetTrackSection> sections; ///< Sections listed by the last check.
+	bool sections_only = false;              ///< Whether nothing but sections is selected.
+	std::optional<Money> price_before;       ///< Price which was set before that.
 	std::chrono::steady_clock::time_point planned{}; ///< When the transfer was last worked out.
 	Scrollbar *vscroll = nullptr;
 
@@ -196,6 +198,9 @@ struct AssetTransferWindow : Window {
 	/** Work out again what the selection, or the selected offer, would do. */
 	void Recalculate()
 	{
+		/* Sections which moved away are forgotten. */
+		std::erase_if(this->selection.sections, [&](const AssetSection &s) { return !HasAssetSectionTrack(s, this->GetCompany()); });
+		this->UpdateSectionPrice();
 		this->planned = std::chrono::steady_clock::now();
 		this->plan = {};
 		this->result = CommandCost();
@@ -213,7 +218,7 @@ struct AssetTransferWindow : Window {
 				break;
 
 			case WID_AT_TAB_SPINOFF:
-				this->result = PlanAssetTransfer(this->plan, this->GetCompany(), ASSET_NEW_COMPANY, this->capital, this->selection, this->debt);
+				this->result = PlanAssetTransfer(this->plan, this->GetCompany(), ASSET_NEW_COMPANY, this->capital, this->GetSelection(), this->debt);
 				break;
 
 			case WID_AT_TAB_TRANSFER:
@@ -396,7 +401,7 @@ struct AssetTransferWindow : Window {
 		for (const auto &[count, name] : std::initializer_list<std::pair<uint, StringID>>{
 				{this->plan.open_gaps, STR_ASSET_LEFT_GAPS}, {this->plan.dead_ends, STR_ASSET_LEFT_DEAD_ENDS},
 				{this->plan.shared_sections, STR_ASSET_LEFT_SHARED}, {this->plan.station_sections, STR_ASSET_LEFT_STATIONS},
-				{this->plan.kept_out_sections, STR_ASSET_LEFT_KEPT_OUT}}) {
+				{this->plan.kept_out_sections, STR_ASSET_LEFT_KEPT_OUT}, {this->plan.blocked_sections, STR_ASSET_LEFT_BLOCKED}}) {
 			if (count == 0) continue;
 			if (!left.empty()) left += ", ";
 			left += GetString(name, count);
@@ -614,6 +619,11 @@ struct AssetTransferWindow : Window {
 			case WID_AT_SECTIONS:
 				this->StopDragging();
 				this->sections = FindAssetSections(this->GetCompany());
+				/* What was chosen before and is no longer listed cannot be unticked, so it is dropped. */
+				std::erase_if(this->selection.sections, [&](const AssetSection &chosen) {
+					return std::ranges::none_of(this->sections, [&](const AssetTrackSection &s) { return s.section == chosen; });
+				});
+				this->Recalculate();
 				ShowDropDownList(this, this->BuildSectionList(), -1, widget, 0, DropDownOption::Persist);
 				break;
 
@@ -657,7 +667,7 @@ struct AssetTransferWindow : Window {
 	{
 		if (!this->IsCurrent() || this->PlanRefusal() != STR_NULL) return;
 		if (this->tab == WID_AT_TAB_SPINOFF) {
-			Command<Commands::AssetSpinoff>::Post(STR_ERROR_CAN_T_TRANSFER_ASSETS, this->capital, this->debt, this->selection);
+			Command<Commands::AssetSpinoff>::Post(STR_ERROR_CAN_T_TRANSFER_ASSETS, this->capital, this->debt, this->GetSelection());
 		} else if (this->tab == WID_AT_TAB_TRANSFER && Company::IsValidID(this->dest)) {
 			Command<Commands::AssetTransfer>::Post(STR_ERROR_CAN_T_TRANSFER_ASSETS, this->dest, this->price, this->debt, this->selection);
 		}
@@ -698,6 +708,29 @@ struct AssetTransferWindow : Window {
 		return list;
 	}
 
+	/** The selection as the current tab uses it: sections are only chosen for companies which exist. */
+	AssetSelection GetSelection() const
+	{
+		AssetSelection result = this->selection;
+		if (this->tab == WID_AT_TAB_SPINOFF) result.sections.clear();
+		return result;
+	}
+
+	/** Sections are handed over for nothing unless a price is entered. Selecting anything else brings the price back. */
+	void UpdateSectionPrice()
+	{
+		const bool only = !this->selection.sections.empty() &&
+				std::ranges::all_of(this->selection.land, [](const AssetLandSelection &land) { return land.mode == AssetSelectMode::None; }) &&
+				std::ranges::all_of(this->selection.vehicles, [](const AssetVehicleSelection &v) { return v.mode == AssetSelectMode::None; });
+		if (only && !this->sections_only) {
+			this->price_before = this->price;
+			this->price = 0;
+		} else if (!only && this->sections_only && this->price_before.has_value()) {
+			this->price = *this->price_before;
+		}
+		this->sections_only = only;
+	}
+
 	/** Whether nothing has been selected yet, so that the receiver can still be chosen freely. */
 	bool IsSelectionEmpty() const
 	{
@@ -722,6 +755,9 @@ struct AssetTransferWindow : Window {
 					static_cast<int>(i), other && !ticked, other));
 		}
 		if (list.empty()) list.push_back(MakeDropDownListStringItem(STR_ASSET_SECTIONS_NONE, -1, true));
+		if (this->sections.size() > MAX_LISTED_SECTIONS) {
+			list.push_back(MakeDropDownListStringItem(GetString(STR_ASSET_SECTIONS_MORE, this->sections.size() - MAX_LISTED_SECTIONS), -1, true));
+		}
 		return list;
 	}
 
@@ -781,6 +817,7 @@ struct AssetTransferWindow : Window {
 			this->capital = entered;
 		} else {
 			this->price = entered;
+			this->price_before.reset();
 		}
 		this->Recalculate();
 	}
