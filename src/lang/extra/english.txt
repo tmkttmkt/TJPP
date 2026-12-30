@@ -2708,6 +2708,23 @@ STR_ASSET_SUMMARY_MORE                                          :{BLACK}... and 
 STR_ASSET_SUMMARY_AGREEMENT                                     :{BLACK}New access agreement: {COMPANY} and {COMPANY} ({RAW_STRING})
 STR_ASSET_SUMMARY_AGREEMENT_NEW                                 :{BLACK}New access agreement: the new subsidiary and {COMPANY} ({RAW_STRING})
 STR_ASSET_SUMMARY_REFUSED                                       :{RED}{STRING}
+STR_ASSET_FILL_ON                                               :{BLACK}Gaps in track: close
+STR_ASSET_FILL_OFF                                              :{BLACK}Gaps in track: leave
+STR_ASSET_FILL_TOOLTIP                                          :{BLACK}Also move rail and tram track without station or depot which lies between moving track. Areas which were taken out are left alone
+STR_ASSET_SECTIONS                                              :{BLACK}Check leftover track
+STR_ASSET_SECTIONS_TOOLTIP                                      :{BLACK}List own track without station or depot which other companies are connected to in two places or more, and choose what to hand over
+STR_ASSET_SECTIONS_EXISTING                                     :{BLACK}This is for a transfer to an existing company
+STR_ASSET_SECTIONS_NONE                                         :No leftover track
+STR_ASSET_SECTION_RAIL                                          :{COMPANY}: {COMMA} rail tiles at {NUM}, {NUM}
+STR_ASSET_SECTION_TRAM                                          :{COMPANY}: {COMMA} tram tiles at {NUM}, {NUM}
+STR_ASSET_SUMMARY_FILLED                                        :{BLACK}Added to close gaps (white): {WHITE}{COMMA}{BLACK} tiles
+STR_ASSET_SUMMARY_LEFT_OVER                                     :{BLACK}Track left behind (red): {WHITE}{STRING}
+STR_ASSET_LEFT_GAPS                                             :gaps {COMMA}
+STR_ASSET_LEFT_DEAD_ENDS                                        :dead ends {COMMA}
+STR_ASSET_LEFT_SHARED                                           :joined to a third company {COMMA}
+STR_ASSET_LEFT_STATIONS                                         :with stations, crossing the move {COMMA}
+STR_ASSET_LEFT_KEPT_OUT                                         :taken out by you {COMMA}
+STR_ASSET_SUMMARY_STRAY                                         :{BLACK}Pieces arriving without station or depot: {WHITE}{COMMA}
 STR_ASSET_LIST_OFFER                                            :{BLACK}Offer {NUM}: {COMPANY} to {COMPANY} for {CURRENCY_LONG}, loan {CURRENCY_LONG}
 STR_ASSET_LIST_AGREEMENT                                        :{BLACK}Access: {COMPANY} and {COMPANY} ({RAW_STRING})
 STR_ASSET_LIST_EMPTY                                            :{BLACK}No offers and no access agreements

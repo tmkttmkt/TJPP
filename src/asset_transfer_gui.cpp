@@ -106,10 +106,12 @@ struct AssetTransferWindow : Window {
 	Money confirmed_payment = 0; ///< Limit shown when opening the acceptance dialog.
 	std::vector<AssetListRow> rows;
 	std::vector<GroupID> dropdown_groups;
+	std::vector<AssetTrackSection> sections; ///< Sections listed by the last check.
 	std::chrono::steady_clock::time_point planned{}; ///< When the transfer was last worked out.
 	Scrollbar *vscroll = nullptr;
 
-	static constexpr uint SUMMARY_LINES = 12;
+	static constexpr size_t MAX_LISTED_SECTIONS = 200;
+	static constexpr uint SUMMARY_LINES = 14;
 
 	AssetTransferWindow(WindowDesc &desc, WindowNumber window_number) : Window(desc)
 	{
@@ -237,6 +239,8 @@ struct AssetTransferWindow : Window {
 		_asset_highlight.clear();
 		for (const auto &[tile, parts] : this->plan.tiles) _asset_highlight[tile] = AssetHighlight::Moves;
 		this->MarkStations();
+		for (TileIndex tile : this->plan.filled) _asset_highlight[tile] = AssetHighlight::Filled;
+		for (TileIndex tile : this->plan.left_over) _asset_highlight.try_emplace(tile, AssetHighlight::Stays);
 		MarkWholeScreenDirty();
 	}
 
@@ -307,6 +311,7 @@ struct AssetTransferWindow : Window {
 		switch (widget) {
 			case WID_AT_CAPTION: return GetString(STR_ASSET_CAPTION, this->GetCompany());
 			case WID_AT_FUNDS: return GetString(STR_ASSET_FUNDS, GetShareFunds(this->GetCompany()));
+			case WID_AT_FILL_GAPS: return GetString(this->selection.fill_gaps ? STR_ASSET_FILL_ON : STR_ASSET_FILL_OFF);
 			case WID_AT_DEST:
 				if (this->tab == WID_AT_TAB_SPINOFF) return GetString(STR_ASSET_DEST_NEW);
 				return Company::IsValidID(this->dest) ? GetString(STR_ASSET_DEST_COMPANY, this->dest) : GetString(STR_ASSET_SELECT_DEST);
@@ -384,6 +389,20 @@ struct AssetTransferWindow : Window {
 				lines.push_back(GetString(STR_ASSET_SUMMARY_AGREEMENT, a.first, a.second, types));
 			}
 		}
+
+		/* Track: what is added, what stays cut off and what arrives without anything to serve. */
+		if (!this->plan.filled.empty()) lines.push_back(GetString(STR_ASSET_SUMMARY_FILLED, this->plan.filled.size()));
+		std::string left;
+		for (const auto &[count, name] : std::initializer_list<std::pair<uint, StringID>>{
+				{this->plan.open_gaps, STR_ASSET_LEFT_GAPS}, {this->plan.dead_ends, STR_ASSET_LEFT_DEAD_ENDS},
+				{this->plan.shared_sections, STR_ASSET_LEFT_SHARED}, {this->plan.station_sections, STR_ASSET_LEFT_STATIONS},
+				{this->plan.kept_out_sections, STR_ASSET_LEFT_KEPT_OUT}}) {
+			if (count == 0) continue;
+			if (!left.empty()) left += ", ";
+			left += GetString(name, count);
+		}
+		if (!left.empty()) lines.push_back(GetString(STR_ASSET_SUMMARY_LEFT_OVER, std::move(left)));
+		if (this->plan.stray_sections != 0) lines.push_back(GetString(STR_ASSET_SUMMARY_STRAY, this->plan.stray_sections));
 
 		/* Stations with more than one kind of part, and stations which stay although they are selected. */
 		std::vector<std::string> stations;
@@ -487,6 +506,7 @@ struct AssetTransferWindow : Window {
 			}
 			this->SetAction(WID_AT_DEST, this->tab == WID_AT_TAB_SPINOFF ? STR_ASSET_TAB_SPINOFF_TIP :
 					Company::GetNumItems() <= 1 ? STR_ASSET_NO_DEST : STR_NULL, STR_ASSET_DEST_TOOLTIP);
+			this->SetAction(WID_AT_SECTIONS, this->tab == WID_AT_TAB_SPINOFF ? STR_ASSET_SECTIONS_EXISTING : STR_NULL, STR_ASSET_SECTIONS_TOOLTIP);
 			this->SetAction(WID_AT_DEBT, Company::Get(this->GetCompany())->current_loan == 0 && this->debt == 0 ? STR_ASSET_NO_LOAN : STR_NULL, STR_ASSET_DEBT_TOOLTIP);
 			this->SetAction(WID_AT_EXECUTE, this->PlanRefusal(), STR_ASSET_DO_TOOLTIP);
 		}
@@ -577,10 +597,24 @@ struct AssetTransferWindow : Window {
 				});
 				break;
 
-			case WID_AT_CLEAR:
+			case WID_AT_CLEAR: {
 				this->StopDragging();
+				const bool fill_gaps = this->selection.fill_gaps;
 				this->selection = {};
+				this->selection.fill_gaps = fill_gaps;
 				this->Recalculate();
+				break;
+			}
+
+			case WID_AT_FILL_GAPS:
+				this->selection.fill_gaps = !this->selection.fill_gaps;
+				this->Recalculate();
+				break;
+
+			case WID_AT_SECTIONS:
+				this->StopDragging();
+				this->sections = FindAssetSections(this->GetCompany());
+				ShowDropDownList(this, this->BuildSectionList(), -1, widget, 0, DropDownOption::Persist);
 				break;
 
 			case WID_AT_LIST: {
@@ -664,9 +698,49 @@ struct AssetTransferWindow : Window {
 		return list;
 	}
 
+	/** Whether nothing has been selected yet, so that the receiver can still be chosen freely. */
+	bool IsSelectionEmpty() const
+	{
+		return this->selection.sections.empty() &&
+				std::ranges::all_of(this->selection.land, [](const AssetLandSelection &land) { return land.mode == AssetSelectMode::None; }) &&
+				std::ranges::all_of(this->selection.vehicles, [](const AssetVehicleSelection &v) { return v.mode == AssetSelectMode::None; });
+	}
+
+	/**
+	 * The sections of the last check as a list to tick. Those next to another company than the one which already gets
+	 * something cannot be chosen.
+	 */
+	DropDownList BuildSectionList() const
+	{
+		DropDownList list;
+		for (size_t i = 0; i < this->sections.size() && i < MAX_LISTED_SECTIONS; i++) {
+			const AssetTrackSection &s = this->sections[i];
+			const bool ticked = std::ranges::find(this->selection.sections, s.section) != this->selection.sections.end();
+			const bool other = !this->IsSelectionEmpty() && Company::IsValidID(this->dest) && this->dest != s.company;
+			const StringID name = s.section.department == AssetDepartment::Rail ? STR_ASSET_SECTION_RAIL : STR_ASSET_SECTION_TRAM;
+			list.push_back(MakeDropDownListCheckedItem(ticked, GetString(name, s.company, s.size, TileX(s.section.tile), TileY(s.section.tile)),
+					static_cast<int>(i), other && !ticked, other));
+		}
+		if (list.empty()) list.push_back(MakeDropDownListStringItem(STR_ASSET_SECTIONS_NONE, -1, true));
+		return list;
+	}
+
 	void OnDropdownSelect(WidgetID widget, int index, [[maybe_unused]] int click_result) override
 	{
 		if (!this->IsCurrent() || index < 0) return;
+		if (widget == WID_AT_SECTIONS) {
+			if (static_cast<size_t>(index) >= this->sections.size()) return;
+			const AssetTrackSection &s = this->sections[index];
+			if (std::erase(this->selection.sections, s.section) == 0) {
+				if (this->selection.sections.size() >= MAX_ASSET_SECTIONS) return;
+				if (Company::IsValidID(s.company)) this->dest = s.company;
+				this->selection.sections.push_back(s.section);
+				ScrollMainWindowToTile(s.section.tile);
+			}
+			this->Recalculate();
+			ReplaceDropDownList(this, this->BuildSectionList(), -1);
+			return;
+		}
 		if (widget == WID_AT_DEST) {
 			this->dest = static_cast<CompanyID>(static_cast<uint8_t>(index));
 			this->Recalculate();
@@ -824,6 +898,10 @@ static constexpr std::initializer_list<NWidgetPart> _nested_asset_transfer_widge
 					ASSET_ROW(3),
 					ASSET_ROW(4),
 					ASSET_LAND_ONLY(5, STR_ASSET_LAND_TOOLTIP, 2),
+					NWidget(NWID_HORIZONTAL, NWidContainerFlag::EqualSize),
+						NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_AT_FILL_GAPS), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_JUST_STRING, STR_ASSET_FILL_TOOLTIP),
+						NWidget(WWT_DROPDOWN, Colours::Grey, WID_AT_SECTIONS), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_ASSET_SECTIONS, STR_ASSET_SECTIONS_TOOLTIP),
+					EndContainer(),
 				EndContainer(),
 				NWidget(NWID_HORIZONTAL),
 					NWidget(WWT_PANEL, Colours::Grey, WID_AT_LIST), SetScrollbar(WID_AT_SCROLLBAR), SetResize(1, 1), SetFill(1, 1), EndContainer(),

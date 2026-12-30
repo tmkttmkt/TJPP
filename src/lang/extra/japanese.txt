@@ -401,6 +401,23 @@ STR_ASSET_SUMMARY_MORE                                          :{BLACK}... ほ�
 STR_ASSET_SUMMARY_AGREEMENT                                     :{BLACK}自動で付く乗り入れ許可: {COMPANY}と{COMPANY} ({STRING})
 STR_ASSET_SUMMARY_AGREEMENT_NEW                                 :{BLACK}自動で付く乗り入れ許可: 新子会社と{COMPANY} ({STRING})
 STR_ASSET_SUMMARY_REFUSED                                       :{RED}{STRING}
+STR_ASSET_FILL_ON                                               :{BLACK}間の抜け: 埋める
+STR_ASSET_FILL_OFF                                              :{BLACK}間の抜け: 残す
+STR_ASSET_FILL_TOOLTIP                                          :{BLACK}渡す線路に挟まれた、駅も車庫も無い線路と路面電車の軌道も一緒に渡します。「範囲を引く」で指定した所は足しません
+STR_ASSET_SECTIONS                                              :{BLACK}切れ端を点検
+STR_ASSET_SECTIONS_TOOLTIP                                      :{BLACK}駅も車庫も無く、他社の線路に2か所以上で接する自社の線を一覧にします。選んで渡せます
+STR_ASSET_SECTIONS_EXISTING                                     :{BLACK}既にある会社への譲渡で使います
+STR_ASSET_SECTIONS_NONE                                         :切れ端はありません
+STR_ASSET_SECTION_RAIL                                          :{COMPANY}: 線路{COMMA}タイル ({NUM}, {NUM})
+STR_ASSET_SECTION_TRAM                                          :{COMPANY}: 軌道{COMMA}タイル ({NUM}, {NUM})
+STR_ASSET_SUMMARY_FILLED                                        :{BLACK}間の抜けとして足す(白): {WHITE}{COMMA}{BLACK}タイル
+STR_ASSET_SUMMARY_LEFT_OVER                                     :{BLACK}残る線(赤): {WHITE}{STRING}
+STR_ASSET_LEFT_GAPS                                             :間の抜け{COMMA}
+STR_ASSET_LEFT_DEAD_ENDS                                        :行き止まり{COMMA}
+STR_ASSET_LEFT_SHARED                                           :第三社にも接続{COMMA}
+STR_ASSET_LEFT_STATIONS                                         :駅ありで渡す線に挟まる{COMMA}
+STR_ASSET_LEFT_KEPT_OUT                                         :引く指定{COMMA}
+STR_ASSET_SUMMARY_STRAY                                         :{BLACK}相手に駅も車庫も無い線ができる: {WHITE}{COMMA}{BLACK}か所
 STR_ASSET_LIST_OFFER                                            :{BLACK}申し出{0:NUM}: {1:COMPANY}から{2:COMPANY}へ {3:CURRENCY_LONG} 借入{4:CURRENCY_LONG}
 STR_ASSET_LIST_AGREEMENT                                        :{BLACK}乗り入れ許可: {COMPANY}と{COMPANY} ({STRING})
 STR_ASSET_LIST_EMPTY                                            :{BLACK}申し出も乗り入れ許可もありません

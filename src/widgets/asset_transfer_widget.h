@@ -43,6 +43,8 @@ enum AssetTransferWidgets : WidgetID {
 	WID_AT_ACCEPT,                         ///< Accept the selected offer.
 	WID_AT_REJECT,                         ///< Refuse the selected offer.
 	WID_AT_CANCEL,                         ///< Withdraw the selected offer.
+	WID_AT_FILL_GAPS,                      ///< Whether gaps in the track are closed.
+	WID_AT_SECTIONS,                       ///< Choose track sections which were left behind.
 	WID_AT_FILL,                           ///< Empty cells of departments without vehicles.
 	WID_AT_FILL_END = WID_AT_FILL + 3,     ///< Last empty cell.
 };

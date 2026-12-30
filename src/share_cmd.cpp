@@ -261,7 +261,6 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
 	if (!t->shares_public && !(buy && me == target)) return CommandCost(STR_ERROR_SHARES_NOT_PUBLIC);
 
 	const uint32_t market_shares = t->shares.Get(SHARE_HOLDER_MARKET);
-	const uint32_t issued = t->shares.Issued();
 	if (buy) {
 		if (market_shares < shares) return CommandCost(STR_ERROR_SHARES_NOT_ENOUGH);
 		if (!CanReceiveShares(me, SHARE_HOLDER_MARKET, target, shares)) return CommandCost(STR_ERROR_SHARES_PARENT_CYCLE);

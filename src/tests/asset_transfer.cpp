@@ -33,6 +33,7 @@
 #include "../station_base.h"
 #include "../station_map.h"
 #include "../train.h"
+#include "../waypoint_base.h"
 #include "../vehicle_func.h"
 #include "../water_map.h"
 #include "../tile_type.h"
@@ -264,6 +265,152 @@ TEST_CASE("Asset transfer - a subsidiary gets part of the railway", "[shares][as
 	CHECK(w[0]->infrastructure.rail[0] == AssetTestWorld::RAIL_TILES - 10);
 	/* Without vehicles nobody needs access. */
 	CHECK(_share_state.agreements.empty());
+}
+
+/** Rail land of several stretches of the line, each given by its ends. */
+AssetSelection RailStretches(std::initializer_list<std::pair<uint, uint>> stretches)
+{
+	AssetSelection s;
+	AssetLandSelection &land = s.Land(AssetDepartment::Rail);
+	land.mode = AssetSelectMode::Some;
+	for (const auto &[from, to] : stretches) land.areas.push_back({AssetTestWorld::Tile(from), AssetTestWorld::Tile(to), false});
+	return s;
+}
+
+TEST_CASE("Asset transfer - a gap between moving track is closed", "[shares][assets]")
+{
+	AssetTestWorld w(3);
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+	AssetSelection selection = RailStretches({{5, 9}, {11, 21}});
+
+	SECTION("a tile left out between two stretches goes along and is paid for") {
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK(plan.filled == std::set<TileIndex>{w.Tile(10)});
+		CHECK(plan.tiles.contains(w.Tile(10)));
+		REQUIRE(RunAsCompany<Commands::AssetTransfer>(0, sub, Money{0}, Money{0}, selection).Succeeded());
+		CHECK(GetTileOwner(w.Tile(10)) == sub);
+		CHECK(w[1]->infrastructure.rail[0] == AssetTestWorld::RAIL_TILES);
+		CHECK(w[0]->infrastructure.rail[0] == 0);
+	}
+
+	SECTION("it stays when this is turned off") {
+		selection.fill_gaps = false;
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK(plan.filled.empty());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK(plan.open_gaps == 1);
+		CHECK(plan.left_over.contains(w.Tile(10)));
+	}
+
+	SECTION("an area which was taken out is left alone") {
+		selection = RailArea(5, 21);
+		selection.Land(AssetDepartment::Rail).areas.push_back({w.Tile(10), w.Tile(10), true});
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK(plan.kept_out_sections == 1);
+	}
+
+	SECTION("a third company connected to the gap keeps it") {
+		MakeRailNormal(TileXY(10, AssetTestWorld::Y + 1), CompanyID(2), TRACK_BIT_Y, RailType(0));
+		MakeRailNormal(w.Tile(10), CompanyID(0), TRACK_BIT_X | TRACK_BIT_LEFT, RailType(0));
+		MakeRailNormal(TileXY(10, AssetTestWorld::Y - 1), CompanyID(2), TRACK_BIT_Y, RailType(0));
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, selection).Succeeded());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(10)));
+		CHECK(plan.shared_sections == 1);
+	}
+
+	SECTION("a waypoint in the gap moves as a whole") {
+		Waypoint *wp = Waypoint::Create(w.Tile(10));
+		wp->owner = CompanyID(0);
+		wp->facilities.Set(StationFacility::Train);
+		wp->train_station = TileArea(w.Tile(10), 1, 1);
+		MakeRailWaypoint(w.Tile(10), CompanyID(0), wp->index, Axis::X, 0, RailType(0));
+		REQUIRE(RunAsCompany<Commands::AssetTransfer>(0, sub, Money{0}, Money{0}, selection).Succeeded());
+		CHECK(wp->owner == sub);
+		CHECK(GetTileOwner(w.Tile(10)) == sub);
+		_station_pool.CleanPool();
+		w.station = nullptr;
+	}
+}
+
+TEST_CASE("Asset transfer - dead ends and track with stations are only reported", "[shares][assets]")
+{
+	AssetTestWorld w(2);
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	AssetTransferPlan plan;
+
+	SECTION("a dead end stays, however short") {
+		MakeClear(w.Tile(21), ClearGround::Grass, 3);
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 18)).Succeeded());
+		CHECK(plan.filled.empty());
+		CHECK(plan.dead_ends == 1);
+		CHECK(plan.left_over == std::set<TileIndex>{w.Tile(19), w.Tile(20)});
+	}
+
+	SECTION("a station between moving track stays") {
+		MakeRailNormal(w.Tile(3), CompanyID(0), TRACK_BIT_X, RailType(0));
+		MakeRailNormal(w.Tile(4), CompanyID(0), TRACK_BIT_X, RailType(0));
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailStretches({{3, 4}, {8, 21}})).Succeeded());
+		CHECK(plan.filled.empty());
+		CHECK_FALSE(plan.tiles.contains(w.Tile(5)));
+		CHECK(plan.station_sections == 1);
+	}
+
+	SECTION("track which leads nowhere for the receiver is reported") {
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(10, 12)).Succeeded());
+		CHECK(plan.stray_sections == 1);
+	}
+
+	SECTION("a gap up to track which the receiver has is closed") {
+		for (uint x = 15; x <= 20; x++) SetTileOwner(w.Tile(x), sub);
+		MakeClear(w.Tile(21), ClearGround::Grass, 3);
+		REQUIRE(PlanAssetTransfer(plan, CompanyID(0), sub, 0, RailArea(5, 13)).Succeeded());
+		CHECK(plan.filled == std::set<TileIndex>{w.Tile(14)});
+		CHECK(plan.stray_sections == 0);
+	}
+}
+
+TEST_CASE("Asset transfer - track left in another company's line can be found and moved", "[shares][assets]")
+{
+	AssetTestWorld w(2);
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	for (uint x = 8; x <= 20; x++) {
+		if (x != 10) SetTileOwner(w.Tile(x), sub);
+	}
+
+	const std::vector<AssetTrackSection> sections = FindAssetSections(CompanyID(0));
+	REQUIRE(sections.size() == 1);
+	CHECK(sections[0].section.department == AssetDepartment::Rail);
+	CHECK(sections[0].section.tile == w.Tile(10));
+	CHECK(sections[0].size == 1);
+	CHECK(sections[0].company == sub);
+
+	AssetSelection selection;
+	selection.sections.push_back(sections[0].section);
+	std::vector<uint8_t> data;
+	selection.Serialise(BufferSerialisationRef(data));
+	DeserialisationBuffer buffer(data.data(), data.size());
+	AssetSelection loaded;
+	REQUIRE(loaded.Deserialise(buffer, {}));
+	CHECK(loaded.fill_gaps);
+	CHECK(loaded.sections == selection.sections);
+
+	REQUIRE(RunAsCompany<Commands::AssetTransfer>(0, sub, Money{0}, Money{0}, loaded).Succeeded());
+	CHECK(GetTileOwner(w.Tile(10)) == sub);
+	CHECK(FindAssetSections(CompanyID(0)).empty());
+
+	/* A selection stored without either of them is read as before. */
+	selection.fill_gaps = false;
+	selection.sections.clear();
+	selection.Serialise(BufferSerialisationRef(data = {}));
+	DeserialisationBuffer old(data.data(), data.size());
+	REQUIRE(loaded.Deserialise(old, {}));
+	CHECK_FALSE(loaded.fill_gaps);
+	CHECK(data.front() == 0xF2);
 }
 
 TEST_CASE("Asset transfer - past earnings and expenses follow the moved vehicles", "[shares][assets]")

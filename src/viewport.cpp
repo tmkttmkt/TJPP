@@ -1683,6 +1683,7 @@ static TileHighlightType GetTileHighlightType(TileIndex t)
 		case AssetHighlight::Moves: return TileHighlightType::LightBlue;
 		case AssetHighlight::Along: return TileHighlightType::Blue;
 		case AssetHighlight::Stays: return TileHighlightType::Red;
+		case AssetHighlight::Filled: return TileHighlightType::White;
 		case AssetHighlight::None: break;
 	}
 

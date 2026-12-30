@@ -19,7 +19,8 @@ enum class AssetHighlight : uint8_t {
 	None,  ///< Not marked.
 	Moves, ///< The tile moves.
 	Along, ///< The tile moves along with its station, which another department decides about.
-	Stays, ///< Selected, but stays with its station.
+	Stays, ///< Selected but stays with its station, or track which is cut off.
+	Filled, ///< Added to close a gap.
 };
 
 AssetHighlight GetAssetTransferHighlight(TileIndex tile);

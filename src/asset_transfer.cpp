@@ -89,12 +89,33 @@ bool AssetSelection::IsTileSelected(AssetDepartment d, TileIndex tile) const
 	return false;
 }
 
+/**
+ * Test whether the selection explicitly leaves a tile out: the last area of the department which has it takes it out.
+ * @param d The department.
+ * @param tile The tile.
+ * @return True if it was taken out.
+ */
+bool AssetSelection::IsTileSubtracted(AssetDepartment d, TileIndex tile) const
+{
+	const AssetLandSelection &land = this->Land(d);
+	if (land.mode != AssetSelectMode::Some || this->IsTileSelected(d, tile)) return false;
+	const uint x = TileX(tile);
+	const uint y = TileY(tile);
+	return std::ranges::any_of(land.areas, [&](const AssetArea &area) {
+		return area.subtract && x >= std::min(TileX(area.start), TileX(area.end)) && x <= std::max(TileX(area.start), TileX(area.end)) &&
+				y >= std::min(TileY(area.start), TileY(area.end)) && y <= std::max(TileY(area.start), TileY(area.end));
+	});
+}
+
 /* Old offers start directly with a rail mode (0..2) and have six land departments. */
 static constexpr uint8_t ASSET_SELECTION_V2 = 0xF2;
+/* As V2, followed by the flags and sections of the track. Without either a selection is stored as V2. */
+static constexpr uint8_t ASSET_SELECTION_V3 = 0xF3;
 
 void AssetSelection::Serialise(BufferSerialisationRef buffer) const
 {
-	if (!this->legacy_stops) buffer.Send_uint8(ASSET_SELECTION_V2);
+	const bool track = !this->legacy_stops && (this->fill_gaps || !this->sections.empty());
+	if (!this->legacy_stops) buffer.Send_uint8(track ? ASSET_SELECTION_V3 : ASSET_SELECTION_V2);
 	for (size_t i = 0; i < this->land.size(); ++i) {
 		if (this->legacy_stops && i == to_underlying(AssetDepartment::Stops)) continue;
 		const AssetLandSelection &land = this->land[i];
@@ -114,12 +135,21 @@ void AssetSelection::Serialise(BufferSerialisationRef buffer) const
 		buffer.Send_uint16(static_cast<uint16_t>(vehicles.groups.size()));
 		for (GroupID group : vehicles.groups) buffer.Send_uint32(group.base());
 	}
+	if (!track) return;
+	buffer.Send_uint8(this->fill_gaps ? 1 : 0);
+	buffer.Send_uint16(static_cast<uint16_t>(this->sections.size()));
+	for (const AssetSection &section : this->sections) {
+		buffer.Send_uint8(to_underlying(section.department));
+		buffer.Send_uint32(section.tile.base());
+	}
 }
 
 bool AssetSelection::Deserialise(DeserialisationBuffer &buffer, StringValidationSettings)
 {
 	const uint8_t first = buffer.Recv_uint8();
-	this->legacy_stops = first != ASSET_SELECTION_V2;
+	this->legacy_stops = first != ASSET_SELECTION_V2 && first != ASSET_SELECTION_V3;
+	this->fill_gaps = false;
+	this->sections.clear();
 	for (size_t i = 0; i < this->land.size(); ++i) {
 		AssetLandSelection &land = this->land[i];
 		if (this->legacy_stops && i == to_underlying(AssetDepartment::Stops)) {
@@ -150,6 +180,16 @@ bool AssetSelection::Deserialise(DeserialisationBuffer &buffer, StringValidation
 		vehicles.groups.resize(count);
 		for (GroupID &group : vehicles.groups) group = GroupID{static_cast<GroupID::BaseType>(buffer.Recv_uint32())};
 	}
+	if (first != ASSET_SELECTION_V3) return true;
+	this->fill_gaps = buffer.Recv_uint8() != 0;
+	const size_t count = buffer.Recv_uint16();
+	if (count > MAX_ASSET_SECTIONS) return false;
+	this->sections.resize(count);
+	for (AssetSection &section : this->sections) {
+		section.department = static_cast<AssetDepartment>(buffer.Recv_uint8());
+		if (section.department != AssetDepartment::Rail && section.department != AssetDepartment::Tram) return false;
+		section.tile = TileIndex{buffer.Recv_uint32()};
+	}
 	return true;
 }
 
@@ -159,6 +199,7 @@ void AssetSelection::fmt_format_value(format_target &buf) const
 	for (const AssetLandSelection &land : this->land) buf.format(" {}/{}", to_underlying(land.mode), land.areas.size());
 	buf.append(", vehicles:");
 	for (const AssetVehicleSelection &vehicles : this->vehicles) buf.format(" {}/{}", to_underlying(vehicles.mode), vehicles.groups.size());
+	buf.format(", fill: {}, sections: {}", this->fill_gaps, this->sections.size());
 }
 
 /* Departments. */
@@ -456,6 +497,375 @@ static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &select
 	}
 }
 
+/* Planning: track which would be cut off. */
+
+/** Test whether a tile has track of a railway. */
+static TrackdirBits GetRailTrackdirs(TileIndex tile)
+{
+	return GetTileTrackStatus(tile, TransportType::Rail, 0).trackdirs;
+}
+
+/**
+ * Call a function for every tile whose track continues the track of a tile.
+ * Signals, track types and the direction of travel are not looked at.
+ */
+template <typename F>
+static void ForEachRailNeighbour(TileIndex tile, F func)
+{
+	uint seen = 0;
+	for (Trackdir td : SetTrackdirBitIterator(GetRailTrackdirs(tile))) {
+		const DiagDirection exit = TrackdirToExitdir(td);
+		if (HasBit(seen, to_underlying(exit))) continue;
+		SetBit(seen, to_underlying(exit));
+
+		TileIndex next;
+		if (IsTileType(tile, TileType::TunnelBridge) && GetTunnelBridgeDirection(tile) == exit) {
+			next = GetOtherTunnelBridgeEnd(tile);
+		} else {
+			if (IsRailDepotTile(tile) && GetRailDepotDirection(tile) != exit) continue;
+			next = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(exit));
+			if (next == INVALID_TILE || !IsValidTile(next)) continue;
+			if (IsRailDepotTile(next) && GetRailDepotDirection(next) != ReverseDiagDir(exit)) continue;
+			if ((GetRailTrackdirs(next) & DiagdirReachesTrackdirs(exit)) == TRACKDIR_BIT_NONE) continue;
+		}
+		func(next);
+	}
+}
+
+/** The departments whose track is looked after. */
+static constexpr AssetDepartment ASSET_TRACK_DEPARTMENTS[] = {AssetDepartment::Rail, AssetDepartment::Tram};
+
+/** The part of a tile which has the track of a department. */
+static uint8_t GetAssetTrackPart(AssetDepartment d)
+{
+	return d == AssetDepartment::Rail ? ASSET_PART_TILE : ASSET_PART_TRAM;
+}
+
+/** Owner of the track of a department on a tile, or #INVALID_OWNER if there is none. */
+static Owner GetAssetTrackOwner(TileIndex tile, AssetDepartment d)
+{
+	if (d == AssetDepartment::Rail) return GetRailTrackdirs(tile) == TRACKDIR_BIT_NONE ? INVALID_OWNER : GetTileOwner(tile);
+	return MayHaveRoad(tile) && HasTileRoadType(tile, RoadTramType::Tram) ? GetRoadOwner(tile, RoadTramType::Tram) : INVALID_OWNER;
+}
+
+/** Call a function for every tile where the track of a department goes on from a tile. */
+template <typename F>
+static void ForEachAssetTrackNeighbour(TileIndex tile, AssetDepartment d, F func)
+{
+	if (d == AssetDepartment::Rail) {
+		ForEachRailNeighbour(tile, func);
+		return;
+	}
+
+	const RoadBits bits = GetAnyRoadBits(tile, RoadTramType::Tram);
+	const bool structure = IsTileType(tile, TileType::TunnelBridge);
+	if (structure) {
+		const TileIndex other = GetOtherTunnelBridgeEnd(tile);
+		if (GetAssetTrackOwner(other, d) != INVALID_OWNER) func(other);
+	}
+	for (DiagDirection dir = DiagDirection::Begin; dir < DiagDirection::End; dir++) {
+		if ((bits & DiagDirToRoadBits(dir)) == RoadBits{}) continue;
+		if (structure && dir == GetTunnelBridgeDirection(tile)) continue;
+		const TileIndex next = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(dir));
+		if (next == INVALID_TILE || !IsValidTile(next) || GetAssetTrackOwner(next, d) == INVALID_OWNER) continue;
+		if ((GetAnyRoadBits(next, RoadTramType::Tram) & DiagDirToRoadBits(ReverseDiagDir(dir))) == RoadBits{}) continue;
+		func(next);
+	}
+}
+
+/** Test whether track has something which it is there for: a station, a stop or a depot. Waypoints are not. */
+static bool HasAssetFacility(TileIndex tile, AssetDepartment d)
+{
+	if (d == AssetDepartment::Rail) return IsRailDepotTile(tile) || IsRailStationTile(tile);
+	return IsRoadDepotTile(tile) || (IsTileType(tile, TileType::Station) && !IsRoadWaypoint(tile));
+}
+
+/** A connected piece of the track of one company which does not move. */
+struct AssetPiece {
+	std::vector<TileIndex> tiles; ///< Its tiles.
+	std::set<TileIndex> moving;   ///< Moving tiles it is connected to.
+	std::map<CompanyID, std::set<TileIndex>> others; ///< Tiles of other companies it is connected to.
+	std::set<TileIndex> border;   ///< Its own tiles which have such a connection.
+	bool facility = false;        ///< Whether it has a station or depot.
+
+	/** Number of tiles of a company it is connected to. */
+	size_t CountOf(CompanyID company) const
+	{
+		auto it = this->others.find(company);
+		return it == this->others.end() ? 0 : it->second.size();
+	}
+};
+
+/**
+ * Follow the track of a company from a tile.
+ * @param start Tile of the company.
+ * @param d Department of the track.
+ * @param owner The company.
+ * @param[in,out] visited Tiles which belong to a piece already.
+ * @param moves Test whether the track of a tile is moving. Such tiles are not part of the piece.
+ */
+template <typename F>
+static AssetPiece CollectAssetPiece(TileIndex start, AssetDepartment d, CompanyID owner, std::vector<bool> &visited, F moves)
+{
+	AssetPiece piece;
+	std::vector<TileIndex> todo{start};
+	visited[start.base()] = true;
+	while (!todo.empty()) {
+		const TileIndex tile = todo.back();
+		todo.pop_back();
+		piece.tiles.push_back(tile);
+		if (HasAssetFacility(tile, d)) piece.facility = true;
+		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
+			const Owner other = GetAssetTrackOwner(next, d);
+			if (other == INVALID_OWNER) return;
+			if (moves(next)) {
+				piece.moving.insert(next);
+				piece.border.insert(tile);
+			} else if (other == owner) {
+				if (!visited[next.base()]) {
+					visited[next.base()] = true;
+					todo.push_back(next);
+				}
+			} else if (Company::IsValidID(other)) {
+				piece.others[other].insert(next);
+				piece.border.insert(tile);
+			}
+		});
+	}
+	return piece;
+}
+
+/** The tiles of a piece which lie on the way between its connections, without those of its dead ends. */
+static std::set<TileIndex> FindAssetLinks(const AssetPiece &piece, AssetDepartment d, const std::set<TileIndex> &ends)
+{
+	std::set<TileIndex> keep(piece.tiles.begin(), piece.tiles.end());
+	std::vector<TileIndex> todo = piece.tiles;
+	while (!todo.empty()) {
+		const TileIndex tile = todo.back();
+		todo.pop_back();
+		if (!keep.contains(tile)) continue;
+		uint ways = 0;
+		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
+			if (keep.contains(next) || ends.contains(next)) ways++;
+		});
+		if (ways > 1) continue;
+		keep.erase(tile);
+		ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
+			if (keep.contains(next)) todo.push_back(next);
+		});
+	}
+	return keep;
+}
+
+/** Add the track of a department on a tile of the giver to the plan. */
+static void AddAssetTrackTile(AssetTransferPlan &plan, TileIndex tile, AssetDepartment d)
+{
+	if (d == AssetDepartment::Rail) {
+		plan.tiles[tile] |= ASSET_PART_TILE;
+		return;
+	}
+	uint8_t parts = 0;
+	for (RoadTramType rtt : ROADTRAMTYPES_ALL) {
+		if (GetRoadOwner(tile, rtt) != plan.giver || GetRoadOwnerDepartment(tile, rtt) != d) continue;
+		parts |= rtt == RoadTramType::Tram ? ASSET_PART_TRAM : ASSET_PART_ROAD;
+	}
+	/* The structure of a bridge or tunnel which only has trams, and a depot. */
+	if ((IsRoadDepotTile(tile) || IsTileType(tile, TileType::TunnelBridge)) && IsTileOwner(tile, plan.giver) &&
+			GetRoadStructureDepartment(tile) == d) {
+		parts |= ASSET_PART_TILE;
+	}
+	plan.tiles[tile] |= parts;
+}
+
+/** Add tiles of track to the plan. A waypoint among them moves as a whole, like every station. */
+static void AddAssetTrack(AssetTransferPlan &plan, const std::set<TileIndex> &tiles, AssetDepartment d)
+{
+	std::set<StationID> waypoints;
+	for (TileIndex tile : tiles) {
+		if (!IsTileType(tile, TileType::Station)) {
+			AddAssetTrackTile(plan, tile, d);
+			continue;
+		}
+		const BaseStation *st = BaseStation::GetByTile(tile);
+		if (st->owner != plan.giver) {
+			/* A drive-through stop of somebody else on the own tram track. */
+			AddAssetTrackTile(plan, tile, d);
+		} else if (!Station::IsExpected(st)) {
+			waypoints.insert(st->index);
+		}
+	}
+
+	for (StationID id : waypoints) {
+		const Waypoint *wp = Waypoint::Get(id);
+		for (const TileArea &area : {wp->train_station, wp->road_waypoint_area}) {
+			if (area.tile == INVALID_TILE) continue;
+			for (TileIndex tile : area) {
+				if (IsTileType(tile, TileType::Station) && GetStationIndex(tile) == id) plan.tiles[tile] |= ASSET_PART_TILE;
+			}
+		}
+		for (TileIndex tile : tiles) {
+			if (IsTileType(tile, TileType::Station) && GetStationIndex(tile) == id) AddAssetTrackTile(plan, tile, d);
+		}
+
+		auto it = std::ranges::lower_bound(plan.stations, id, {}, &AssetStation::station);
+		if (it == plan.stations.end() || it->station != id) {
+			it = plan.stations.insert(it, {id, GetAssetStationDepartment(id), false, 0});
+		}
+		it->moves = true;
+		SetBit(it->departments, to_underlying(d));
+	}
+}
+
+/**
+ * Add the chosen sections of track, close the gaps which the selection would leave, and note the other track which is
+ * cut off. Only railways and tramways are looked at.
+ */
+static void PlanAssetTrack(AssetTransferPlan &plan, const AssetSelection &selection)
+{
+	const CompanyID giver = plan.giver;
+	const CompanyID receiver = plan.receiver;
+
+	for (AssetDepartment d : ASSET_TRACK_DEPARTMENTS) {
+		auto moves = [&](TileIndex tile) {
+			auto it = plan.tiles.find(tile);
+			return it != plan.tiles.end() && (it->second & GetAssetTrackPart(d)) != 0;
+		};
+		auto get_moving = [&]() {
+			std::vector<TileIndex> result;
+			for (const auto &[tile, parts] : plan.tiles) {
+				if ((parts & GetAssetTrackPart(d)) != 0 && GetAssetTrackOwner(tile, d) == giver) result.push_back(tile);
+			}
+			return result;
+		};
+
+		std::vector<bool> chosen;
+		for (const AssetSection &section : selection.sections) {
+			if (section.department != d || section.tile.base() >= Map::Size() || GetAssetTrackOwner(section.tile, d) != giver || moves(section.tile)) continue;
+			if (chosen.empty()) chosen.resize(Map::Size(), false);
+			if (chosen[section.tile.base()]) continue;
+			const AssetPiece piece = CollectAssetPiece(section.tile, d, giver, chosen, moves);
+			if (!piece.facility) AddAssetTrack(plan, {piece.tiles.begin(), piece.tiles.end()}, d);
+		}
+
+		/* Closing gaps changes which track is cut off, so look again until nothing is added. */
+		for (;;) {
+			const std::vector<TileIndex> moving = get_moving();
+			if (moving.empty()) break;
+
+			std::vector<bool> visited(Map::Size(), false);
+			std::set<TileIndex> add, left_over;
+			uint open_gaps = 0, dead_ends = 0, shared = 0, stations = 0, kept_out = 0;
+			for (TileIndex from : moving) {
+				ForEachAssetTrackNeighbour(from, d, [&](TileIndex next) {
+					if (visited[next.base()] || GetAssetTrackOwner(next, d) != giver || moves(next)) return;
+					const AssetPiece piece = CollectAssetPiece(next, d, giver, visited, moves);
+					const size_t ends = piece.moving.size() + piece.CountOf(receiver);
+					if (piece.facility) {
+						if (ends >= 2) {
+							stations++;
+							left_over.insert(piece.border.begin(), piece.border.end());
+						}
+						return;
+					}
+					const bool third_party = std::ranges::any_of(piece.others, [&](const auto &o) { return o.first != receiver; });
+					if (!third_party && ends >= 2) {
+						std::set<TileIndex> connections = piece.moving;
+						if (auto it = piece.others.find(receiver); it != piece.others.end()) connections.insert(it->second.begin(), it->second.end());
+						const std::set<TileIndex> links = FindAssetLinks(piece, d, connections);
+						if (std::ranges::any_of(links, [&](TileIndex tile) { return selection.IsTileSubtracted(d, tile); })) {
+							kept_out++;
+						} else if (selection.fill_gaps) {
+							add.insert(links.begin(), links.end());
+							return;
+						} else {
+							open_gaps++;
+						}
+					} else if (third_party) {
+						shared++;
+					} else {
+						dead_ends++;
+					}
+					left_over.insert(piece.tiles.begin(), piece.tiles.end());
+				});
+			}
+
+			if (add.empty()) {
+				plan.open_gaps += open_gaps;
+				plan.dead_ends += dead_ends;
+				plan.shared_sections += shared;
+				plan.station_sections += stations;
+				plan.kept_out_sections += kept_out;
+				plan.left_over.insert(left_over.begin(), left_over.end());
+				break;
+			}
+			AddAssetTrack(plan, add, d);
+			plan.filled.insert(add.begin(), add.end());
+		}
+
+		/* Moving track which, together with the track of the receiver, leads to no station or depot. */
+		const std::vector<TileIndex> moving = get_moving();
+		if (moving.empty()) continue;
+		std::vector<bool> visited(Map::Size(), false);
+		for (TileIndex start : moving) {
+			if (visited[start.base()]) continue;
+			visited[start.base()] = true;
+			std::vector<TileIndex> todo{start};
+			bool facility = false;
+			while (!todo.empty()) {
+				const TileIndex tile = todo.back();
+				todo.pop_back();
+				if (HasAssetFacility(tile, d)) facility = true;
+				ForEachAssetTrackNeighbour(tile, d, [&](TileIndex next) {
+					if (visited[next.base()]) return;
+					if (!moves(next) && (!Company::IsValidID(receiver) || GetAssetTrackOwner(next, d) != receiver)) return;
+					visited[next.base()] = true;
+					todo.push_back(next);
+				});
+			}
+			if (!facility) plan.stray_sections++;
+		}
+	}
+}
+
+/**
+ * Find the track of a company which has no station or depot and which other companies are connected to in two places or
+ * more: what was left behind, or what lies across their lines.
+ * @param company The company.
+ * @return The sections, railways first, in the order of the map.
+ */
+std::vector<AssetTrackSection> FindAssetSections(CompanyID company)
+{
+	std::vector<AssetTrackSection> result;
+	for (AssetDepartment d : ASSET_TRACK_DEPARTMENTS) {
+		std::vector<std::vector<TileIndex>> found(ASSET_MAP_PARTS);
+		ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+			for (TileIndex tile = begin; tile < end; ++tile) {
+				if (GetAssetTrackOwner(tile, d) == company) found[part].push_back(tile);
+			}
+		});
+
+		std::vector<bool> visited(Map::Size(), false);
+		for (const std::vector<TileIndex> &part : found) {
+			for (TileIndex tile : part) {
+				if (visited[tile.base()]) continue;
+				const AssetPiece piece = CollectAssetPiece(tile, d, company, visited, [](TileIndex) { return false; });
+				if (piece.facility) continue;
+				size_t ends = 0, most = 0;
+				CompanyID neighbour{};
+				for (const auto &[other, tiles] : piece.others) {
+					ends += tiles.size();
+					if (tiles.size() > most) {
+						most = tiles.size();
+						neighbour = other;
+					}
+				}
+				if (ends >= 2) result.push_back({{d, tile}, static_cast<uint>(piece.tiles.size()), neighbour});
+			}
+		}
+	}
+	return result;
+}
+
 /* Planning: vehicles and groups. */
 
 /** Vehicles of the giver and what happens to its groups. */
@@ -554,39 +964,6 @@ static CommandCost PlanAssetVehicles(AssetTransferPlan &plan, AssetVehicles &veh
 }
 
 /* Planning: agreements. */
-
-/** Test whether a tile has track of a railway. */
-static TrackdirBits GetRailTrackdirs(TileIndex tile)
-{
-	return GetTileTrackStatus(tile, TransportType::Rail, 0).trackdirs;
-}
-
-/**
- * Call a function for every tile whose track continues the track of a tile.
- * Signals, track types and the direction of travel are not looked at.
- */
-template <typename F>
-static void ForEachRailNeighbour(TileIndex tile, F func)
-{
-	uint seen = 0;
-	for (Trackdir td : SetTrackdirBitIterator(GetRailTrackdirs(tile))) {
-		const DiagDirection exit = TrackdirToExitdir(td);
-		if (HasBit(seen, to_underlying(exit))) continue;
-		SetBit(seen, to_underlying(exit));
-
-		TileIndex next;
-		if (IsTileType(tile, TileType::TunnelBridge) && GetTunnelBridgeDirection(tile) == exit) {
-			next = GetOtherTunnelBridgeEnd(tile);
-		} else {
-			if (IsRailDepotTile(tile) && GetRailDepotDirection(tile) != exit) continue;
-			next = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(exit));
-			if (next == INVALID_TILE || !IsValidTile(next)) continue;
-			if (IsRailDepotTile(next) && GetRailDepotDirection(next) != ReverseDiagDir(exit)) continue;
-			if ((GetRailTrackdirs(next) & DiagdirReachesTrackdirs(exit)) == TRACKDIR_BIT_NONE) continue;
-		}
-		func(next);
-	}
-}
 
 /** The plan as far as the permission of vehicles to use infrastructure looks at it. */
 struct AssetAccess {
@@ -1281,6 +1658,7 @@ static CommandCost PlanAsset(AssetTransferPlan &plan, AssetVehicles &vehicles, C
 
 	/* The lists are worked out first, so that they can be shown even when the transfer is refused. */
 	PlanAssetTiles(plan, selection);
+	PlanAssetTrack(plan, selection);
 	CommandCost ret = PlanAssetVehicles(plan, vehicles, selection);
 	if (ret.Failed()) return ret;
 	if (plan.IsEmpty()) return CommandCost(STR_ERROR_ASSET_NOTHING_SELECTED);

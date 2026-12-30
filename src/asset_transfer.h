@@ -20,6 +20,7 @@
 #include "vehicle_type.h"
 #include <functional>
 #include <map>
+#include <set>
 
 /** Parts of a tile which can have owners of their own. */
 static constexpr uint8_t ASSET_PART_TILE = 1; ///< The owner of the tile itself: rail, station, depot, water, object.
@@ -56,6 +57,15 @@ struct AssetTransferPlan {
 	std::vector<GroupID> copied_groups;    ///< Groups of which the receiver gets a copy, parents first.
 	std::vector<AssetAgreement> agreements; ///< Agreements to add.
 
+	std::set<TileIndex> filled;    ///< Tiles of #tiles which were added to close gaps.
+	std::set<TileIndex> left_over; ///< Tiles of track which stays and is worth a look.
+	uint open_gaps = 0;      ///< Gaps which stay because closing them was turned off.
+	uint dead_ends = 0;      ///< Sections without station or depot left behind at the end of moving track.
+	uint shared_sections = 0; ///< Cut off sections which stay because a third company is connected to them.
+	uint station_sections = 0; ///< Track with a station or depot which is connected to the moving track more than once.
+	uint kept_out_sections = 0; ///< Gaps which stay because an area was taken out of the selection there.
+	uint stray_sections = 0; ///< Moving track which gets the receiver no station or depot.
+
 	Money vehicle_value = 0;        ///< What the moved vehicles sell for.
 	Money infrastructure_value = 0; ///< What building the moved property would cost now.
 	Money yearly_profit = 0;        ///< Profit of the moved vehicles in a year.
@@ -77,10 +87,18 @@ void AddAssetPropertyValues(std::span<Money> values);
 
 static constexpr uint ASSET_MAP_PARTS = 64; ///< Parts a scan of the whole map is split into.
 
+/** Track of a company without station or depot which other companies are connected to in several places. */
+struct AssetTrackSection {
+	AssetSection section; ///< What to select to move it.
+	uint size = 0;        ///< Number of tiles.
+	CompanyID company{};  ///< Company with the most connections.
+};
+
 void ForEachAssetMapPart(const std::function<void(uint part, TileIndex begin, TileIndex end)> &work);
 AssetDepartment GetAssetStationDepartment(StationID station);
 uint8_t GetAssetStationTileDepartments(TileIndex tile);
 AssetDepartment GetAssetVehicleDepartment(const struct Vehicle *v);
+std::vector<AssetTrackSection> FindAssetSections(CompanyID company);
 CommandCost PlanAssetTransfer(AssetTransferPlan &plan, CompanyID giver, CompanyID receiver, Money amount, const AssetSelection &selection, Money debt = 0);
 
 #endif /* ASSET_TRANSFER_H */

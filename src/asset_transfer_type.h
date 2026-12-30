@@ -32,6 +32,7 @@ static constexpr size_t ASSET_LAND_DEPARTMENTS = to_underlying(AssetDepartment::
 static constexpr size_t ASSET_VEHICLE_DEPARTMENTS = to_underlying(AssetDepartment::Other);
 static constexpr size_t MAX_ASSET_RECTS = 64;    ///< Most areas of one department in one selection.
 static constexpr size_t MAX_ASSET_GROUPS = 1024; ///< Most groups of one department in one selection.
+static constexpr size_t MAX_ASSET_SECTIONS = 64; ///< Most track sections chosen one by one in one selection.
 
 /** How much of one kind of property is selected. */
 enum class AssetSelectMode : uint8_t {
@@ -61,11 +62,21 @@ struct AssetVehicleSelection {
 	std::vector<GroupID> groups;                  ///< For #AssetSelectMode::Some, groups with their subgroups.
 };
 
+/** A section of track without station or depot which moves as a whole, see #FindAssetSections. */
+struct AssetSection {
+	AssetDepartment department{}; ///< #AssetDepartment::Rail or #AssetDepartment::Tram.
+	TileIndex tile{};             ///< One tile of the section.
+
+	bool operator==(const AssetSection &) const = default;
+};
+
 /** What of the property of a company is to be moved. */
 struct AssetSelection {
 	static constexpr bool command_payload_as_ref = true;
 
 	bool legacy_stops = false; ///< Saved offer from before stops and road surfaces could be selected separately.
+	bool fill_gaps = true;     ///< Also move the track without station or depot which would be cut off between moving track.
+	std::vector<AssetSection> sections; ///< Track sections which move apart from the areas.
 
 	std::array<AssetLandSelection, ASSET_LAND_DEPARTMENTS> land{};            ///< By department.
 	std::array<AssetVehicleSelection, ASSET_VEHICLE_DEPARTMENTS> vehicles{};  ///< By department.
@@ -76,6 +87,7 @@ struct AssetSelection {
 	const AssetVehicleSelection &Vehicles(AssetDepartment d) const { return this->vehicles[to_underlying(d)]; }
 
 	bool IsTileSelected(AssetDepartment d, TileIndex tile) const;
+	bool IsTileSubtracted(AssetDepartment d, TileIndex tile) const;
 
 	void Serialise(BufferSerialisationRef buffer) const;
 	bool Deserialise(DeserialisationBuffer &buffer, StringValidationSettings default_string_validation);
