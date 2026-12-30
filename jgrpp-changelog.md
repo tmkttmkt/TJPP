@@ -2,6 +2,21 @@
 
 * * *
 
+### TJPP 0.4.0 (2026-12-30)
+Based on JGRPP 0.74.0. Every player of a multiplayer game needs TJPP 0.4.0.
+
+* A company can issue new shares to itself, and its parent can take up new shares of it.
+* Joining a company makes it one's own. Visiting a company below as a player of the parent is a separate button and needs no password.
+* A share is worth the valuation divided by the number of shares. Trading on in the direction of recent trades costs extra, which halves every month. Debts are taken from the earnings too.
+* A transfer or spin-off closes gaps in rail and tram track without station or depot, which can be switched off, and shows the track which stays behind.
+* Track without station or depot which other companies are connected to in two places or more can be listed and handed over to an existing company.
+* A transfer which would leave a signal program looking at the signal of another company is refused.
+* Disabled share, subsidiary and transfer buttons say why.
+* Fix: Money could be taken from the stock market around new shares and company debts.
+* Fix: Trains could meet head on after a transfer, at places away from it.
+* Fix: Crash when a transfer books negative expenses, and a desync when splitting order lists.
+* Savegames of 0.4.0 cannot be loaded by older versions. Older savegames are converted.
+
 ### TJPP 0.3.0 (2026-12-29)
 Based on JGRPP 0.74.0. Every player of a multiplayer game needs TJPP 0.3.0.
 

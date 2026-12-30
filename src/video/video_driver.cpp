@@ -217,7 +217,7 @@ void VideoDriver::InvalidateGameOptionsWindow()
 }
 
 /** Version of TJPP, shown in the title bar. Change it with each release. */
-static constexpr std::string_view TJPP_VERSION = "0.3.0";
+static constexpr std::string_view TJPP_VERSION = "0.4.0";
 
 /**
  * Get the caption to use for the game's title bar.
