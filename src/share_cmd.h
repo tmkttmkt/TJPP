@@ -39,6 +39,7 @@ DEF_CMD_TUPLE_NT (Commands::ShareSetDividend,   CmdShareSetDividend,   {}, Comma
 DEF_CMD_TUPLE_NT (Commands::ShareFoundSubsidiary, CmdShareFoundSubsidiary, {}, CommandType::MoneyManagement, CmdDataT<Money>)
 DEF_CMD_TUPLE_NT (Commands::ShareEvict,           CmdShareEvict,           {}, CommandType::CompanySetting,  CmdDataT<CompanyID>)
 DEF_CMD_TUPLE_NT (Commands::ShareIssue,           CmdShareIssue,           {}, CommandType::MoneyManagement, CmdDataT<uint32_t, Money>)
+DEF_CMD_TUPLE_NT (Commands::ShareAllot,           CmdShareAllot,           {}, CommandType::MoneyManagement, CmdDataT<CompanyID, uint32_t, Money>)
 DEF_CMD_TUPLE_NT (Commands::ShareIssueApprove,    CmdShareIssueApprove,    {}, CommandType::CompanySetting,  CmdDataT<CompanyID, uint32_t>)
 DEF_CMD_TUPLE_NT (Commands::ShareMoneyRequest,         CmdShareMoneyRequest,         {}, CommandType::MoneyManagement, CmdDataT<CompanyID, Money>)
 DEF_CMD_TUPLE_NT (Commands::ShareMoneyRequestAsParent, CmdShareMoneyRequestAsParent, {}, CommandType::MoneyManagement, CmdDataT<CompanyID, Money>)

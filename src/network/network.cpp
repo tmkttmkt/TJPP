@@ -124,11 +124,12 @@ bool HasClients()
 }
 
 /** Server-side membership follows a direct join, but survives visits and spectating. */
-void NetworkClientInfo::UpdateShareHome(CompanyID destination)
+void NetworkClientInfo::UpdateShareHome(CompanyID destination, bool own_right)
 {
 	/* A lost home must not turn the subsidiary we are leaving into a new home. */
 	if (!Company::IsValidID(this->share_home)) this->share_home = CompanyID::Invalid();
-	if (Company::IsValidID(destination) && !IsInShareGroup(this->share_home, destination)) this->share_home = destination;
+	/* Joining a company by one's own right makes it the home, also from the company above it. */
+	if (Company::IsValidID(destination) && (own_right || !IsInShareGroup(this->share_home, destination))) this->share_home = destination;
 	this->share_access = Company::IsValidID(destination) && destination != this->share_home;
 }
 

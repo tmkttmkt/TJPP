@@ -54,10 +54,13 @@
 #include "water_map.h"
 #include "waypoint_base.h"
 #include "window_func.h"
+#include "thread.h"
 
 #include "table/strings.h"
 
 #include <set>
+
+#include <atomic>
 
 #include "safeguards.h"
 
@@ -294,19 +297,21 @@ static uint8_t GetRoadPartsOf(TileIndex tile, CompanyID company)
 	return parts;
 }
 
-/** Add the tiles of the selection to the plan. */
-static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &selection)
+/** What one part of the map holds of a selection. */
+struct AssetTilesFound {
+	std::vector<std::pair<TileIndex, uint8_t>> tiles;      ///< Tiles and their parts which move.
+	std::vector<std::pair<StationID, TileIndex>> stations; ///< Tiles of stations of the giver.
+};
+
+/** Find the tiles of the selection in a range of the map. Runs on several threads, so it must only read. */
+static void FindAssetTiles(AssetTilesFound &found, CompanyID giver, const AssetSelection &selection, TileIndex begin, TileIndex end)
 {
-	/* Only vehicles are selected: there is nothing on the map to look for. */
-	if (std::ranges::all_of(selection.land, [](const AssetLandSelection &land) { return land.mode == AssetSelectMode::None; })) return;
-
-	const CompanyID giver = plan.giver;
 	auto add = [&](TileIndex tile, uint8_t parts) {
-		if (parts != 0) plan.tiles[tile] |= parts;
+		if (parts != 0) found.tiles.emplace_back(tile, parts);
 	};
-	AssetStationTiles stations;
+	std::set<const Object *> objects;
 
-	for (TileIndex tile(0); tile < Map::Size(); ++tile) {
+	for (TileIndex tile = begin; tile < end; ++tile) {
 		switch (GetTileType(tile)) {
 			case TileType::Railway:
 				if (IsTileOwner(tile, giver) && selection.IsTileSelected(AssetDepartment::Rail, tile)) add(tile, ASSET_PART_TILE);
@@ -331,7 +336,7 @@ static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &select
 					add(tile, SelectRoadParts(selection, tile, giver));
 				}
 				if (st->owner == giver) {
-					stations[st->index].push_back(tile);
+					found.stations.emplace_back(st->index, tile);
 					break;
 				}
 				/* Buoys have no owner, the water below them has. */
@@ -388,6 +393,8 @@ static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &select
 				const ObjectType type = GetObjectType(tile);
 				if (type != OBJECT_OWNED_LAND && type < NEW_OBJECT_OFFSET) break;
 				const Object *object = Object::GetByTile(tile);
+				/* One tile is enough for the whole object. */
+				if (!objects.insert(object).second) break;
 				for (TileIndex part : object->location) {
 					if (IsTileType(part, TileType::Object) && Object::GetByTile(part) == object && IsTileOwner(part, giver)) add(part, ASSET_PART_TILE);
 				}
@@ -397,6 +404,28 @@ static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &select
 			default:
 				break;
 		}
+	}
+}
+
+/** Add the tiles of the selection to the plan. */
+static void PlanAssetTiles(AssetTransferPlan &plan, const AssetSelection &selection)
+{
+	/* Only vehicles are selected: there is nothing on the map to look for. */
+	if (std::ranges::all_of(selection.land, [](const AssetLandSelection &land) { return land.mode == AssetSelectMode::None; })) return;
+
+	const CompanyID giver = plan.giver;
+	auto add = [&](TileIndex tile, uint8_t parts) {
+		if (parts != 0) plan.tiles[tile] |= parts;
+	};
+	AssetStationTiles stations;
+
+	std::vector<AssetTilesFound> found(ASSET_MAP_PARTS);
+	ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+		FindAssetTiles(found[part], giver, selection, begin, end);
+	});
+	for (const AssetTilesFound &f : found) {
+		for (const auto &[tile, parts] : f.tiles) add(tile, parts);
+		for (const auto &[station, tile] : f.stations) stations[station].push_back(tile);
 	}
 
 	for (const auto &[id, tiles] : stations) {
@@ -983,16 +1012,42 @@ Money GetAssetTileValue(TileIndex tile, uint8_t parts)
 }
 
 /**
- * Add what building the property of each company would cost now, see #GetAssetTileValue. This goes through the whole map.
- * @param values Values of the companies, by their number.
+ * Go through the whole map in #ASSET_MAP_PARTS parts of consecutive tiles, on several threads as large maps take long.
+ * The map must not change meanwhile; reading it is all the work may do. Results which are put together in the order of
+ * the parts do not depend on the number of threads.
+ * @param work Called once for each part with its number and its tiles from \a begin up to but without \a end.
  */
-void AddAssetPropertyValues(std::span<Money> values)
+void ForEachAssetMapPart(const std::function<void(uint part, TileIndex begin, TileIndex end)> &work)
+{
+	std::atomic<uint> next{0};
+	auto run = [&]() {
+		const uint64_t size = Map::Size();
+		for (uint part = next++; part < ASSET_MAP_PARTS; part = next++) {
+			work(part, TileIndex(static_cast<uint32_t>(size * part / ASSET_MAP_PARTS)),
+					TileIndex(static_cast<uint32_t>(size * (part + 1) / ASSET_MAP_PARTS)));
+		}
+	};
+
+	/* Small maps are done before the threads would have started. */
+	std::array<std::thread, 15> threads;
+	const size_t helpers = Map::Size() < (1U << 20) ? 0 : std::min<size_t>(std::max(std::thread::hardware_concurrency(), 1U) - 1, threads.size());
+	for (size_t i = 0; i < helpers; i++) {
+		if (!StartNewThread(&threads[i], "ottd:assets", [&run]() { run(); })) break;
+	}
+	run();
+	for (std::thread &thread : threads) {
+		if (thread.joinable()) thread.join();
+	}
+}
+
+/** Add the property on the tiles from \a begin up to \a end, see #AddAssetPropertyValues. */
+static void AddAssetPropertyValuesOfTiles(std::span<Money> values, TileIndex begin, TileIndex end)
 {
 	auto add = [&](Owner owner, TileIndex tile, uint8_t parts) {
 		if (owner.base() < values.size() && Company::IsValidID(owner)) values[owner.base()] += GetAssetTileValue(tile, parts);
 	};
 
-	for (TileIndex tile(0); tile < Map::Size(); ++tile) {
+	for (TileIndex tile = begin; tile < end; ++tile) {
 		const TileType type = GetTileType(tile);
 		if (type != TileType::Railway && type != TileType::Road && type != TileType::Station &&
 				type != TileType::TunnelBridge && type != TileType::Water && type != TileType::Object) {
@@ -1005,6 +1060,21 @@ void AddAssetPropertyValues(std::span<Money> values)
 			add(GetRoadOwner(tile, rtt), tile, rtt == RoadTramType::Tram ? ASSET_PART_TRAM : ASSET_PART_ROAD);
 		}
 		add(GetTileOwner(tile), tile, ASSET_PART_TILE);
+	}
+}
+
+/**
+ * Add what building the property of each company would cost now, see #GetAssetTileValue. This goes through the whole map.
+ * @param values Values of the companies, by their number.
+ */
+void AddAssetPropertyValues(std::span<Money> values)
+{
+	std::vector<std::vector<Money>> sums(ASSET_MAP_PARTS, std::vector<Money>(values.size()));
+	ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+		AddAssetPropertyValuesOfTiles(sums[part], begin, end);
+	});
+	for (const std::vector<Money> &sum : sums) {
+		for (size_t i = 0; i < values.size(); i++) values[i] += sum[i];
 	}
 }
 
@@ -1180,12 +1250,18 @@ static CommandCost CheckAssetMoney(AssetTransferPlan &plan, const AssetVehicles 
 	 * test counts what removing track gives back, not what building the property would cost. */
 	if (price + debt < GetShareAssetValue(plan.yearly_profit, plan.vehicle_value + rail_refund) + capital) {
 		/* Track which stays counts as it does in the value of what leaves. */
-		for (TileIndex tile(0); tile < Map::Size(); ++tile) {
-			const Money rail = GetRailRemovalValue(tile);
-			if (rail == 0 || !IsTileOwner(tile, plan.giver)) continue;
-			auto it = plan.tiles.find(tile);
-			if (it == plan.tiles.end() || (it->second & ASSET_PART_TILE) == 0) remaining_value += rail;
-		}
+		std::vector<Money> staying(ASSET_MAP_PARTS);
+		ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+			Money sum = 0;
+			for (TileIndex tile = begin; tile < end; ++tile) {
+				const Money rail = GetRailRemovalValue(tile);
+				if (rail == 0 || !IsTileOwner(tile, plan.giver)) continue;
+				auto it = plan.tiles.find(tile);
+				if (it == plan.tiles.end() || (it->second & ASSET_PART_TILE) == 0) sum += rail;
+			}
+			staying[part] = sum;
+		});
+		for (const Money &sum : staying) remaining_value += sum;
 		const Money net = funds + price - plan.giver_payment - capital + remaining_value;
 		if (net < 0) return CommandCost(STR_ERROR_ASSET_IN_DEBT);
 	}
@@ -1500,9 +1576,15 @@ static void TransferAssetEarnings(const AssetTransferPlan &plan, CompanyID recei
 	Company *from = Company::Get(plan.giver);
 	Company *to = Company::Get(receiver);
 	if (to->share_history.size() < from->share_history.size()) to->share_history.resize(from->share_history.size());
+	/* Expenses are not positive, and MulDivShares only takes amounts which are not negative. */
+	auto part = [&](Money amount) {
+		const int64_t value = std::max<int64_t>(static_cast<int64_t>(amount), -INT64_MAX);
+		const int64_t moved = MulDivShares(std::abs(value), plan.profit_share, 1000, false);
+		return Money{value < 0 ? -moved : moved};
+	};
 	for (size_t i = 0; i < from->share_history.size(); i++) {
-		const Money income = Money{MulDivShares(static_cast<int64_t>(from->share_history[i].income), plan.profit_share, 1000, false)};
-		const Money expenses = Money{MulDivShares(static_cast<int64_t>(from->share_history[i].expenses), plan.profit_share, 1000, false)};
+		const Money income = part(from->share_history[i].income);
+		const Money expenses = part(from->share_history[i].expenses);
 		from->share_history[i].income -= income;
 		from->share_history[i].expenses -= expenses;
 		to->share_history[i].income += income;
@@ -1548,6 +1630,7 @@ static void ExecuteAssetTransfer(const AssetTransferPlan &plan, const AssetVehic
 
 	IntialiseOrderDestinationRefcountMap();
 	OrderBackup::Reset();
+	ResetSharePropertyDisplay();
 	TransferAssetEarnings(plan, receiver);
 
 	Company::Get(giver)->current_loan -= plan.debt;

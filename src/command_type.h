@@ -789,6 +789,7 @@ enum class Commands : uint8_t {
 	AssetSpinoff,                           ///< move property into a new wholly owned subsidiary
 	AssetTransfer,                          ///< offer or hand property to another company
 	AssetOfferRespond,                      ///< answer an offer of property
+	ShareAllot,                             ///< issue new shares to the company itself or to its parent
 	End,                                    ///< Must ALWAYS be on the end of this list!! (period)
 };
 

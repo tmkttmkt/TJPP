@@ -18,6 +18,7 @@
 #include "station_type.h"
 #include "tile_type.h"
 #include "vehicle_type.h"
+#include <functional>
 #include <map>
 
 /** Parts of a tile which can have owners of their own. */
@@ -73,6 +74,10 @@ struct AssetTransferPlan {
 
 Money GetAssetTileValue(TileIndex tile, uint8_t parts);
 void AddAssetPropertyValues(std::span<Money> values);
+
+static constexpr uint ASSET_MAP_PARTS = 64; ///< Parts a scan of the whole map is split into.
+
+void ForEachAssetMapPart(const std::function<void(uint part, TileIndex begin, TileIndex end)> &work);
 AssetDepartment GetAssetStationDepartment(StationID station);
 uint8_t GetAssetStationTileDepartments(TileIndex tile);
 AssetDepartment GetAssetVehicleDepartment(const struct Vehicle *v);

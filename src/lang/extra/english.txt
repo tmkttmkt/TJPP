@@ -2676,7 +2676,7 @@ STR_ASSET_GROUPS                                                :{BLACK}Groups..
 STR_ASSET_GROUPS_TOOLTIP                                        :{BLACK}Set vehicles to Groups, then choose groups. Subgroups move with them
 STR_ASSET_UNGROUPED                                             :Ungrouped vehicles
 STR_ASSET_DEST_NEW                                              :{BLACK}To: new subsidiary
-STR_ASSET_DEST_COMPANY                                          :{BLACK}To: {COMPANY}
+STR_ASSET_DEST_COMPANY                                          :{BLACK}To: {WHITE}{COMPANY}
 STR_ASSET_DEST_TOOLTIP                                          :{BLACK}Choose who gets the property
 STR_ASSET_AMOUNT_CAPITAL                                        :{BLACK}Capital: {CURRENCY_LONG}
 STR_ASSET_AMOUNT_PRICE                                          :{BLACK}Price: {CURRENCY_LONG}
@@ -2718,13 +2718,35 @@ STR_ASSET_TYPE_AIR                                              :air
 STR_SHARES_VALUATION                                            :{BLACK}Market valuation: {WHITE}{CURRENCY_LONG}{BLACK}  Expected yearly profit: {WHITE}{CURRENCY_LONG}
 STR_SHARES_ISSUE_PRICE                                          :{BLACK}Issuing {COMMA} new shares pays {WHITE}{CURRENCY_LONG}
 STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}The parent company allows {WHITE}{COMMA}{BLACK} new shares
-STR_SHARES_ISSUE_BUTTON                                         :{BLACK}Issue shares
+STR_SHARES_ISSUE_BUTTON                                         :{BLACK}Issue to market
 STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}Issue new shares to the stock market at what a share is worth. All holders will own a smaller part of a larger company
 STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}Allow issue
 STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}As parent company, allow this company to issue new shares
 STR_SHARES_QUERY_ISSUE                                          :{WHITE}Number of new shares
 STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}New shares to allow (0 to withdraw)
 STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}Issue {COMMA} new shares to the market{}for {CURRENCY_LONG}?
+STR_SHARES_ISSUE_SELF_BUTTON                                    :{BLACK}Issue to itself
+STR_SHARES_ISSUE_SELF_TOOLTIP                                   :{BLACK}Issue new shares which the company holds itself. No money comes in. They can be sold later, also when going public. Every share is worth less with more of them
+STR_SHARES_ISSUE_PARENT_BUTTON                                  :{BLACK}Parent buys new
+STR_SHARES_ISSUE_PARENT_TOOLTIP                                 :{BLACK}As parent company, buy new shares of the subsidiary. The money goes to the subsidiary
+STR_SHARES_QUERY_ISSUE_SELF                                     :{WHITE}New shares to issue to the company itself
+STR_SHARES_QUERY_ISSUE_PARENT                                   :{WHITE}New shares to buy
+STR_SHARES_CONFIRM_ISSUE_SELF                                   :{WHITE}Issue {COMMA} new shares to the company itself? No money comes in.{}A share will be worth about {DECIMAL}% less
+STR_SHARES_CONFIRM_ISSUE_PARENT                                 :{WHITE}Buy {COMMA} new shares for {CURRENCY_LONG}?{}The money goes to {COMPANY}
+STR_ERROR_SHARES_ALLOT_HOLDERS                                  :{WHITE}... not with shareholders other than the company itself and its parent
+STR_ERROR_SHARES_ALLOT_CONTROL                                  :{WHITE}... the parent company would lose its majority
+STR_SHARES_TOOLTIP_UNAVAILABLE                                  :{BLACK}{STRING}{}Unavailable: {RAW_STRING}
+STR_SHARES_REASON_UNAVAILABLE                                   :not possible now
+STR_SHARES_REASON_OWN_ONLY                                      :only while playing this company
+STR_SHARES_REASON_PARENT_ONLY                                   :only while playing the parent company
+STR_SHARES_REASON_MARKET_EMPTY                                  :the market has no shares
+STR_SHARES_REASON_NOTHING_HELD                                  :your company holds none of these shares
+STR_SHARES_REASON_NO_OWN_SHARES                                 :the company holds no own shares to sell. "Issue to itself" creates them
+STR_SHARES_REASON_SELECT                                        :select an entry of the list
+STR_SHARES_REASON_WRONG_KIND                                    :not for this kind of entry
+STR_SHARES_REASON_NO_APPROVAL                                   :this offer needs no approval
+STR_SHARES_REASON_SENDER_ONLY                                   :only the company which asked can withdraw
+STR_ASSET_REASON_GROUPS_MODE                                    :set "Vehicles" to chosen groups first
 STR_SHARES_MONEY_LINE                                           :{WHITE}Money request {NUM}: {RAW_STRING} wants to send {CURRENCY_LONG} to {RAW_STRING}
 STR_SHARES_MONEY_DETAIL                                         :{SILVER}In favour: {DECIMAL}% of the shares held by companies (two thirds needed). The stock market also gets {CURRENCY_LONG} for its part
 STR_NEWS_SHARE_ISSUE_APPROVAL                                   :{BIG_FONT}{BLACK}{COMPANY} allows your company to issue {COMMA} new shares.
@@ -2744,6 +2766,10 @@ STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}Enter ca
 STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}Capital of the new company
 STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}Remove players
 STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}Move the players of this wholly owned subsidiary to the spectators
+STR_COMPANY_VIEW_PARENT_JOIN_BUTTON                             :{BLACK}Join as parent
+STR_COMPANY_VIEW_PARENT_JOIN_TOOLTIP                            :{BLACK}Join without a password. You stay a player of the parent company, so actions are restricted where others hold shares
+STR_COMPANY_VIEW_SETTLE_BUTTON                                  :{BLACK}Become member
+STR_COMPANY_VIEW_SETTLE_TOOLTIP                                 :{BLACK}Stop visiting from the parent company and become a player of this one. A password is needed if it has one
 
 STR_COMPANY_VIEW_BUY_SHARE_BUTTON                               :{BLACK}Buy 25% share in company
 STR_COMPANY_VIEW_SELL_SHARE_BUTTON                              :{BLACK}Sell 25% share in company

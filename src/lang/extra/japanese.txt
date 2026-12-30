@@ -369,7 +369,7 @@ STR_ASSET_GROUPS                                                :{BLACK}グル�
 STR_ASSET_GROUPS_TOOLTIP                                        :{BLACK}車両を「グループ指定」にしてから選択。下位のグループも一緒に移る
 STR_ASSET_UNGROUPED                                             :未分類の車両
 STR_ASSET_DEST_NEW                                              :{BLACK}移す先: 新しい子会社
-STR_ASSET_DEST_COMPANY                                          :{BLACK}移す先: {COMPANY}
+STR_ASSET_DEST_COMPANY                                          :{BLACK}移す先: {WHITE}{COMPANY}
 STR_ASSET_DEST_TOOLTIP                                          :{BLACK}移す先を選びます
 STR_ASSET_AMOUNT_CAPITAL                                        :{BLACK}出資額: {CURRENCY_LONG}
 STR_ASSET_AMOUNT_PRICE                                          :{BLACK}価格: {CURRENCY_LONG}
@@ -411,13 +411,35 @@ STR_ASSET_TYPE_AIR                                              :航空
 STR_SHARES_VALUATION                                            :{BLACK}市場の評価額: {WHITE}{CURRENCY_LONG}{BLACK}　予想年間利益: {WHITE}{CURRENCY_LONG}
 STR_SHARES_ISSUE_PRICE                                          :{BLACK}{COMMA}株の増資で得る額: {WHITE}{CURRENCY_LONG}
 STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}親会社が承認した増資の残り: {WHITE}{COMMA}{BLACK}株
-STR_SHARES_ISSUE_BUTTON                                         :{BLACK}増資
+STR_SHARES_ISSUE_BUTTON                                         :{BLACK}市場向け増資
 STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}新しい株を1株の価値の値段で市場へ売ります。持ち主の割合は下がり、会社の金は増えます
 STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}増資を承認
 STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}親会社として、この会社の増資を承認します
 STR_SHARES_QUERY_ISSUE                                          :{WHITE}増資する株数
 STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}承認する増資の株数(0で取消)
 STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}{COMMA}株を増資して市場へ売り、{}{CURRENCY_LONG}を受け取りますか?
+STR_SHARES_ISSUE_SELF_BUTTON                                    :{BLACK}自社持ちで増資
+STR_SHARES_ISSUE_SELF_TOOLTIP                                   :{BLACK}新しい株を自社で持ちます。お金は入りません。持った株は後で上場や市場で売れます。株が増える分、1株の価値は下がります
+STR_SHARES_ISSUE_PARENT_BUTTON                                  :{BLACK}親会社が引受
+STR_SHARES_ISSUE_PARENT_TOOLTIP                                 :{BLACK}親会社として子会社の新しい株を買います。代金は子会社に入ります
+STR_SHARES_QUERY_ISSUE_SELF                                     :{WHITE}自社持ちで発行する株数
+STR_SHARES_QUERY_ISSUE_PARENT                                   :{WHITE}引き受ける株数
+STR_SHARES_CONFIRM_ISSUE_SELF                                   :{WHITE}{COMMA}株を発行して自社で持ちます。お金は入りません。{}1株の価値は約{DECIMAL}%下がります。よろしいですか?
+STR_SHARES_CONFIRM_ISSUE_PARENT                                 :{WHITE}{COMMA}株を{CURRENCY_LONG}で引き受けます。{}代金は{COMPANY}に入ります。よろしいですか?
+STR_ERROR_SHARES_ALLOT_HOLDERS                                  :{WHITE}... 親会社以外の持ち主がいる会社は、自社持ちで増資できません
+STR_ERROR_SHARES_ALLOT_CONTROL                                  :{WHITE}... 親会社の持ち分が過半数でなくなります
+STR_SHARES_TOOLTIP_UNAVAILABLE                                  :{BLACK}{STRING}{}【使えない理由】{RAW_STRING}
+STR_SHARES_REASON_UNAVAILABLE                                   :今はできません
+STR_SHARES_REASON_OWN_ONLY                                      :この会社を操作している時だけ使えます
+STR_SHARES_REASON_PARENT_ONLY                                   :この会社の親会社を操作している時だけ使えます
+STR_SHARES_REASON_MARKET_EMPTY                                  :市場に株がありません
+STR_SHARES_REASON_NOTHING_HELD                                  :操作中の会社はこの会社の株を持っていません
+STR_SHARES_REASON_NO_OWN_SHARES                                 :上場で売れる自社持ちの株がありません。「自社持ちで増資」で作れます
+STR_SHARES_REASON_SELECT                                        :一覧から項目を選んでください
+STR_SHARES_REASON_WRONG_KIND                                    :選んでいる項目ではできない操作です
+STR_SHARES_REASON_NO_APPROVAL                                   :承認の要らない提示です
+STR_SHARES_REASON_SENDER_ONLY                                   :申請した会社だけが取り下げられます
+STR_ASSET_REASON_GROUPS_MODE                                    :「車両」を「グループ指定」にすると選べます
 STR_SHARES_MONEY_LINE                                           :{WHITE}送金申請{0:NUM}: {1:STRING}が{3:STRING}へ{2:CURRENCY_LONG}を送金
 STR_SHARES_MONEY_DETAIL                                         :{SILVER}賛成: 会社が持つ株の{DECIMAL}%(可決には3分の2)　市場の持分として別に{CURRENCY_LONG}を支払う
 STR_NEWS_SHARE_ISSUE_APPROVAL                                   :{BIG_FONT}{BLACK}{COMPANY}があなたの会社の{COMMA}株の増資を承認しました。
@@ -437,6 +459,10 @@ STR_COMPANY_VIEW_FOUND_TOOLTIP                                  :{BLACK}出資�
 STR_COMPANY_VIEW_FOUND_QUERY_CAPTION                            :{WHITE}子会社への出資額
 STR_COMPANY_VIEW_EVICT_BUTTON                                   :{BLACK}追い出し
 STR_COMPANY_VIEW_EVICT_TOOLTIP                                  :{BLACK}全株を持つこの子会社の人を観戦へ移します
+STR_COMPANY_VIEW_PARENT_JOIN_BUTTON                             :{BLACK}親会社として参画
+STR_COMPANY_VIEW_PARENT_JOIN_TOOLTIP                            :{BLACK}パスワードなしで入ります。所属は親会社のままなので、他の株主がいる会社では操作が制限されます
+STR_COMPANY_VIEW_SETTLE_BUTTON                                  :{BLACK}ここに所属する
+STR_COMPANY_VIEW_SETTLE_TOOLTIP                                 :{BLACK}親会社からの参画をやめ、この会社の一員になります。パスワードがあれば必要です
 
 STR_COMPANY_VIEW_BUY_SHARE_BUTTON                               :{BLACK}会社株の25%を買収
 STR_COMPANY_VIEW_SELL_SHARE_BUTTON                              :{BLACK}会社株の25%を売却

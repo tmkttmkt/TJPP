@@ -149,7 +149,7 @@ public:
 	static NetworkRecvStatus SendSetPassword(std::string_view password);
 	static NetworkRecvStatus SendSetName(std::string_view name);
 	static NetworkRecvStatus SendRCon(std::string_view password, std::string_view command);
-	static NetworkRecvStatus SendMove(CompanyID company, std::string_view password);
+	static NetworkRecvStatus SendMove(CompanyID company, std::string_view password, bool as_parent);
 
 	static bool IsConnected();
 

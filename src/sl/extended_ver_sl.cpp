@@ -128,7 +128,7 @@ const std::initializer_list<SlxiSubChunkInfo> _sl_xv_sub_chunk_infos = {
 	{ XSLFI_ORDER_EXTRA_DATA,                 XSCF_NULL,                4,   4, "order_extra_data",                 nullptr, nullptr, nullptr          },
 	{ XSLFI_COMPANY_RGB24,                    XSCF_NULL,                1,   1, "company_rgb24",                    nullptr, nullptr, nullptr          },
 	{ XSLFI_COMPANIES_240,                    XSCF_NULL,                1,   1, "companies_240",                    nullptr, nullptr, nullptr          },
-	{ XSLFI_SHARES,                           XSCF_NULL,                2,   2, "tjpp_shares",                      nullptr, nullptr, "TJSH"           },
+	{ XSLFI_SHARES,                           XSCF_NULL,                3,   3, "tjpp_shares",                      nullptr, nullptr, "TJSH"           },
 	{ XSLFI_WHOLE_MAP_CHUNK,                  XSCF_NULL,                3,   3, "whole_map_chunk",                  nullptr, nullptr, "WMAP"           },
 	{ XSLFI_ST_LAST_VEH_TYPE,                 XSCF_NULL,                1,   1, "station_last_veh_type",            nullptr, nullptr, nullptr          },
 	{ XSLFI_SELL_AT_DEPOT_ORDER,              XSCF_NULL,                1,   1, "sell_at_depot_order",              nullptr, nullptr, nullptr          },

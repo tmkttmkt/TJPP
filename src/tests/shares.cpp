@@ -1141,6 +1141,61 @@ TEST_CASE("Shares - issuing new shares", "[shares]")
 	CHECK(RunAs<Commands::ShareIssue>(0, SHARES_MAX_ISSUED, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_TOO_MANY_SHARES);
 }
 
+TEST_CASE("Shares - new shares for the company itself or for its parent", "[shares]")
+{
+	ShareTestMarket t(3);
+	const Money total = t.AllMoney();
+
+	/* A private company on its own: no money moves. */
+	const Money money = t[2]->money;
+	REQUIRE(RunAs<Commands::ShareAllot>(2, CompanyID(2), uint32_t{500}, Money{0}).Succeeded());
+	CHECK(t[2]->shares.Get(t[2]->index) == 10500);
+	CHECK(t[2]->money == money);
+	CHECK(RunAs<Commands::ShareAllot>(0, CompanyID(2), uint32_t{100}, Money{INT64_MAX}).GetErrorMessage() == STR_ERROR_SHARES_NOT_PARENT);
+
+	/* A wholly owned subsidiary of company 1 has nothing to sell. */
+	REQUIRE(Trade(0, 1, 0, 10000, 0).Succeeded());
+	CHECK(RunAs<Commands::SharePublish>(0, uint32_t{1}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_NOT_ENOUGH);
+	CHECK(RunAs<Commands::ShareAllot>(0, CompanyID(0), uint32_t{500}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_ISSUE_APPROVAL);
+	REQUIRE(RunAs<Commands::ShareIssueApprove>(1, CompanyID(0), uint32_t{20000}).Succeeded());
+	CHECK(RunAs<Commands::ShareAllot>(0, CompanyID(0), uint32_t{10000}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_ALLOT_CONTROL);
+	REQUIRE(RunAs<Commands::ShareAllot>(0, CompanyID(0), uint32_t{500}, Money{0}).Succeeded());
+	CHECK(t[0]->share_issue_approved == 19500);
+	CHECK(t[0]->shares.Get(t[0]->index) == 500);
+	CHECK(GetParentCompany(t[0]->index) == t[1]->index);
+	/* Shares issued with the agreement of the parent leave it the full say, unlike shares the company bought back. */
+	CHECK(HasFullShareControl(t[1]->index, t[0]->index));
+	CHECK(IsShareParentPlayer(t[1]->index, t[0]->index));
+	CHECK(CanPayOutShareFunds(t[0]->index));
+	t[0]->shares.Move(t[1]->index, t[0]->index, 1);
+	CHECK_FALSE(HasFullShareControl(t[1]->index, t[0]->index));
+	CHECK_FALSE(IsShareParentPlayer(t[1]->index, t[0]->index));
+	CHECK_FALSE(CanPayOutShareFunds(t[0]->index));
+	t[0]->shares.Move(t[0]->index, t[1]->index, 1);
+
+	/* The parent buys new shares, and the money goes into the subsidiary. */
+	const Money parent_money = t[1]->money;
+	const Money child_money = t[0]->money;
+	CHECK(RunAs<Commands::ShareAllot>(1, CompanyID(0), uint32_t{1000}, Money{1}).GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT);
+	const CommandCost bought = RunAs<Commands::ShareAllot>(1, CompanyID(0), uint32_t{1000}, Money{INT64_MAX});
+	REQUIRE(bought.Succeeded());
+	CHECK(bought.GetCost() > 0);
+	CHECK(t[1]->money == parent_money - bought.GetCost());
+	CHECK(t[0]->money == child_money + bought.GetCost());
+	CHECK(t[0]->shares.Get(t[1]->index) == 11000);
+	CHECK(t.AllMoney() == total);
+
+	/* It can go public with its own shares now. Then others hold shares, which ends the other way of issuing. */
+	REQUIRE(RunAs<Commands::SharePublish>(0, uint32_t{500}, Money{0}).Succeeded());
+	CHECK(t[0]->shares.Get(SHARE_HOLDER_MARKET) == 500);
+	/* What has been sold is not agreed to any more when it comes back. */
+	CHECK(t[0]->share_own_allotted == 0);
+	CHECK_FALSE(HasFullShareControl(t[1]->index, t[0]->index));
+	CHECK(RunAs<Commands::ShareAllot>(0, CompanyID(0), uint32_t{1}, Money{0}).GetErrorMessage() == STR_ERROR_SHARES_ALLOT_HOLDERS);
+	CHECK(IsShareGuestForbiddenCommand(Commands::ShareAllot));
+	CHECK(t.AllMoney() == total);
+}
+
 TEST_CASE("Shares - issuing new shares leaves the value of every share as it is", "[shares]")
 {
 	ShareTestMarket t(2);
@@ -1875,6 +1930,20 @@ TEST_CASE("Shares - client list shows the home company independently of restrict
 	CHECK_FALSE(ci->IsVisitingSubsidiary());
 	move(other);
 	CHECK(GetShareHome() == other);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	move(parent);
+	move(child);
+	/* Joining by one's own right moves the home, also inside the group. */
+	move(parent);
+	ci->UpdateShareHome(child, true);
+	ci->client_playas = child;
+	CHECK(GetShareHome() == child);
+	CHECK_FALSE(ci->IsVisitingSubsidiary());
+	move(parent);
+	CHECK(GetShareHome() == parent);
+	move(child);
+	CHECK(ci->IsVisitingSubsidiary());
+	ci->UpdateShareHome(child, true); // Becoming a player of the visited company.
 	CHECK_FALSE(ci->IsVisitingSubsidiary());
 	move(parent);
 	move(child);

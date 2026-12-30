@@ -68,6 +68,24 @@ static bool IsGivingAwayProperty(CompanyID seller, CompanyID target, uint32_t sh
 	return price < GetShareHoldingValue(Company::Get(target), shares);
 }
 
+/** Whether a command values property and never changes any, see #SharePropertyScope. */
+bool IsSharePropertyCommand(Commands cmd)
+{
+	switch (cmd) {
+		case Commands::ShareOfferCreate:
+		case Commands::ShareOfferRespond:
+		case Commands::SharePublish:
+		case Commands::ShareMarketTrade:
+		case Commands::ShareTenderCreate:
+		case Commands::ShareTenderRespond:
+		case Commands::ShareIssue:
+		case Commands::ShareAllot:
+			return true;
+		default:
+			return false;
+	}
+}
+
 /**
  * Offer some of your shares to another company.
  * @param flags operation to perform
@@ -422,6 +440,57 @@ CommandCost CmdShareIssue(DoCommandFlags flags, uint32_t shares, Money min_total
 		IssueShares(c, shares);
 	}
 	return CommandCost(ExpensesType::Other, -proceeds);
+}
+
+/**
+ * Issue new shares to the company itself, or to its parent. To itself no money moves, and the shares can be sold later.
+ * The parent pays what new shares bring on the market.
+ * @param flags operation to perform
+ * @param target the company which issues the shares: yours, or a subsidiary of yours
+ * @param shares number of new shares
+ * @param max_total most the parent pays
+ * @return the cost of this operation or an error
+ */
+CommandCost CmdShareAllot(DoCommandFlags flags, CompanyID target, uint32_t shares, Money max_total)
+{
+	const SharePropertyScope property;
+	const Company *actor = GetShareTrader();
+	Company *t = Company::GetIfValid(target);
+	if (actor == nullptr || t == nullptr || shares == 0) return CMD_ERROR;
+	if (uint64_t{t->shares.Issued()} + shares > SHARES_MAX_ISSUED) return CommandCost(STR_ERROR_SHARES_TOO_MANY_SHARES);
+
+	const CompanyID me = actor->index;
+	const CompanyID parent = GetParentCompany(target);
+	const bool own = me == target;
+	Money cost = 0;
+	if (own) {
+		/* Own shares get no dividend, so anybody else who holds shares would lose a part of theirs. */
+		for (const ShareHolding &h : t->shares.Holdings()) {
+			if (h.holder != target && h.holder != parent) return CommandCost(STR_ERROR_SHARES_ALLOT_HOLDERS);
+		}
+		if (parent != CompanyID::Invalid()) {
+			if (uint64_t{2} * t->shares.Get(parent) <= uint64_t{t->shares.Issued()} + shares) return CommandCost(STR_ERROR_SHARES_ALLOT_CONTROL);
+			if (t->share_issue_approver != parent || t->share_issue_approved < shares) return CommandCost(STR_ERROR_SHARES_ISSUE_APPROVAL);
+		}
+	} else {
+		if (parent != me) return CommandCost(STR_ERROR_SHARES_NOT_PARENT);
+		cost = GetShareIssueProceeds(t, shares);
+		if (cost < Money{SHARE_MIN_ISSUE_PROCEEDS}) return CommandCost(STR_ERROR_SHARES_ISSUE_TOO_SMALL);
+		if (cost > GetShareFunds(me)) return CommandCost(STR_ERROR_SHARES_OWN_FUNDS);
+		if (cost > max_total) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
+	}
+
+	if (flags.Test(DoCommandFlag::Execute)) {
+		/* The market does not take more in a month because of shares which were issued in it. */
+		t->share_intake_issued += shares;
+		IssueShares(t, shares, me);
+		if (own && parent != CompanyID::Invalid()) {
+			t->share_issue_approved -= shares;
+			t->share_own_allotted += shares;
+		}
+		if (!own) SubtractMoneyFromCompany(target, CommandCost(ExpensesType::Other, -cost));
+	}
+	return CommandCost(ExpensesType::Other, cost);
 }
 
 /**

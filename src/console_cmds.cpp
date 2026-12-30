@@ -1240,8 +1240,8 @@ static bool ConJoinCompany(std::span<std::string_view> argv)
 		return true;
 	}
 
-	/* Check if the company requires a password, players of a parent company need none. */
-	const bool needs_password = NetworkCompanyIsPassworded(*company_id) && !IsInShareGroup(GetShareHome(), *company_id);
+	/* Check if the company requires a password, one's own company needs none. */
+	const bool needs_password = NetworkCompanyIsPassworded(*company_id) && *company_id != GetShareHome();
 	if (needs_password && argv.size() < 3) {
 		IConsolePrint(CC_ERROR, "Company {} requires a password to join.", *company_id + 1);
 		return true;
@@ -1249,7 +1249,7 @@ static bool ConJoinCompany(std::span<std::string_view> argv)
 
 	/* non-dedicated server may just do the move! */
 	if (_network_server) {
-		NetworkServerDoMove(ClientID::Server, *company_id);
+		NetworkServerDoMove(ClientID::Server, *company_id, true);
 	} else {
 		NetworkClientRequestMove(*company_id, needs_password ? argv[2] : "");
 	}

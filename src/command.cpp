@@ -579,6 +579,11 @@ CommandCost DoCommandPInternal(Commands cmd, TileIndex tile, const CommandPayloa
 
 	assert(IsValidCommand(cmd));
 
+	/* These commands value the property of companies both in the test and in the execution, which goes through the whole
+	 * map. None of them changes any property, so one reading serves both. */
+	std::optional<SharePropertyScope> share_property;
+	if (IsSharePropertyCommand(cmd)) share_property.emplace();
+
 	/* Get pointer to command handler */
 	const CommandInfo &command = _command_proc_table[cmd];
 	/* Shouldn't happen, but you never know when someone adds

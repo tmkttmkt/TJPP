@@ -39,7 +39,7 @@ bool IsShareStructureOpen();
 ShareOfferID GetNextShareID();
 uint32_t GetShareRemovalCount();
 void TransferShares(Company *target, CompanyID from, CompanyID to, uint32_t shares);
-void IssueShares(Company *target, uint32_t shares);
+void IssueShares(Company *target, uint32_t shares, CompanyID holder = SHARE_HOLDER_MARKET);
 void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner);
 void NoteAssetReceipt(CompanyID giver, CompanyID receiver, Money amount);
 void PursueBankruptDebt(const Company *c, Money paid);
@@ -90,6 +90,17 @@ struct SharePropertyScope {
 	SharePropertyScope(const SharePropertyScope &) = delete;
 	SharePropertyScope &operator=(const SharePropertyScope &) = delete;
 };
+
+/**
+ * For drawing windows only: the property is added up at most every few seconds, as that takes long on large maps.
+ * Never use this for the game itself, as each computer adds it up at another time.
+ */
+struct SharePropertyDisplayScope : SharePropertyScope {
+	SharePropertyDisplayScope();
+};
+
+void ResetSharePropertyDisplay();
+bool IsSharePropertyCommand(Commands cmd);
 
 Money GetShareBalance(const Company *c, uint32_t paid);
 Money GetShareExpectedProfit(const Company *c);

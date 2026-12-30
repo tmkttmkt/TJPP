@@ -29,6 +29,7 @@
 #include "share_func.h"
 #include "share_gui.h"
 #include "sprite.h"
+#include "string_func.h"
 #include "strings_func.h"
 #include "gfx_func.h"
 #include "palette_func.h"
@@ -63,6 +64,65 @@ static bool IsShareActionPossible(const CommandCost &result)
 	const StringID error = result.GetErrorMessage();
 	return error == STR_ERROR_SHARES_OWN_FUNDS || error == STR_ERROR_SHARES_MARKET_FUNDS ||
 			error == STR_ERROR_SHARES_TENDER_FUNDS || error == STR_ERROR_SHARES_TOO_MANY_OFFERS;
+}
+
+/** An error message as part of a tooltip, without its colour and leading dots. */
+static std::string ShareReasonText(const std::string &message)
+{
+	std::string text = StrMakeValid(message, {});
+	const size_t start = text.find_first_not_of(". ");
+	return start == std::string::npos ? std::string{} : text.substr(start);
+}
+
+void ButtonReasons::Set(Window *w, WidgetID widget, StringID tip, const std::string &reason)
+{
+	w->SetWidgetDisabledState(widget, !reason.empty());
+	w->GetWidget<NWidgetCore>(widget)->SetToolTip(tip);
+	if (reason.empty()) {
+		this->reasons.erase(widget);
+	} else {
+		this->reasons[widget] = ShareReasonText(reason);
+	}
+}
+
+void ButtonReasons::Set(Window *w, WidgetID widget, StringID tip, StringID reason)
+{
+	this->Set(w, widget, tip, reason == STR_NULL ? std::string{} : GetString(reason));
+	/* A reason which is the tooltip itself needs no second line. */
+	if (reason == tip) this->reasons.erase(widget);
+}
+
+bool ButtonReasons::ShowTooltip(Window *w, WidgetID widget, TooltipCloseCondition close_cond) const
+{
+	const auto it = this->reasons.find(widget);
+	if (it == this->reasons.end()) return false;
+	GuiShowTooltips(w, GetEncodedString(STR_SHARES_TOOLTIP_UNAVAILABLE, w->GetWidget<NWidgetCore>(widget)->GetToolTip(), it->second), close_cond);
+	return true;
+}
+
+/** Why a command cannot be given now, STR_NULL when it can be. */
+static StringID GetShareStrictRefusal(Commands cmd, const CommandCost &test)
+{
+	const StringID refusal = GetShareCommandRefusal(cmd);
+	if (refusal != STR_NULL) return refusal;
+	if (test.Succeeded()) return STR_NULL;
+	const StringID error = test.GetErrorMessage();
+	return error == STR_NULL || error == INVALID_STRING_ID ? STR_SHARES_REASON_UNAVAILABLE : error;
+}
+
+/**
+ * Why a button which gives a command cannot be used, STR_NULL when it can be. See #IsShareActionPossible.
+ * @param cmd The command.
+ * @param test Result of testing it.
+ * @param not_enough What to say when there are not enough shares.
+ */
+static StringID GetShareButtonRefusal(Commands cmd, const CommandCost &test, StringID not_enough = STR_SHARES_REASON_UNAVAILABLE)
+{
+	const StringID refusal = GetShareCommandRefusal(cmd);
+	if (refusal != STR_NULL) return refusal;
+	if (IsShareActionPossible(test)) return STR_NULL;
+	const StringID reason = GetShareStrictRefusal(cmd, test);
+	return reason == STR_ERROR_SHARES_NOT_ENOUGH ? not_enough : reason;
 }
 
 /** Text of an amount of money as the player would type it, in the selected currency. */
@@ -135,10 +195,12 @@ struct CompanySharesWindow : public Window {
 	WidgetID query_widget = -1;              ///< Button which opened the query window.
 	CompanyID offer_buyer = CompanyID::Invalid(); ///< Company chosen as buyer of a bilateral offer.
 	uint32_t offer_removals = 0;                  ///< #GetShareRemovalCount when the buyer was chosen.
+	ButtonReasons reasons;                   ///< Why buttons are disabled.
 	std::function<void()> confirmed_action;  ///< Command to send when the player agrees in the confirmation window.
 
 	CompanySharesWindow(WindowDesc &desc, WindowNumber window_number) : Window(desc)
 	{
+		ResetSharePropertyDisplay();
 		this->CreateNestedTree();
 		this->vscroll = this->GetScrollbar(WID_CS_SCROLLBAR);
 		this->FinishInitNested(window_number);
@@ -319,62 +381,96 @@ struct CompanySharesWindow : public Window {
 		}
 	}
 
-	/** Enable the buttons whose commands can be used now. */
+	/** Why this company cannot go public by selling some of its shares, empty when it can. */
+	static std::string PublishReason(const Company *c)
+	{
+		const uint32_t shares = c->shares.Get(SHARE_HOLDER_MARKET) != 0 ? 0 : 1;
+		const StringID reason = GetShareButtonRefusal(Commands::SharePublish,
+				TestShareCommand<Commands::SharePublish>(shares, Money{0}), STR_SHARES_REASON_NO_OWN_SHARES);
+		if (reason == STR_NULL) return {};
+		if (reason == STR_ERROR_PROTECTED) return GetString(STR_SHARES_NOTE_AGE, _settings_game.economy.min_years_for_shares, c->age_years);
+		return GetString(reason);
+	}
+
+	/** Enable the buttons whose commands can be used now, and remember why the others cannot be. */
 	void UpdateButtons()
 	{
 		const Company *c = Company::GetIfValid(this->GetCompany());
-		const bool valid = c != nullptr && Company::IsValidID(_local_company) && _settings_game.economy.allow_shares;
+		const bool publish = this->IsPublishButton();
+		auto set = [this](WidgetID widget, StringID tip, StringID reason) { this->reasons.Set(this, widget, tip, reason); };
+		const StringID sell_tip = publish ? STR_SHARES_PUBLISH_TOOLTIP : STR_SHARES_SELL_TOOLTIP;
 
-		bool buy = false;
-		bool sell = false;
-		bool tender = false;
-		bool tender_private = false;
-		bool offer = false;
-		bool dividend = false;
-		bool issue = false;
-		bool issue_approve = false;
-
-		if (valid) {
-			const CompanyID target = c->index;
-			buy = IsShareActionPossible(TestShareCommand<Commands::ShareMarketTrade>(target, true, uint32_t{1}, Money{INT64_MAX}));
-			if (this->IsPublishButton()) {
-				const uint32_t shares = c->shares.Get(SHARE_HOLDER_MARKET) != 0 ? 0 : 1;
-				sell = IsShareActionPossible(TestShareCommand<Commands::SharePublish>(shares, Money{0}));
-			} else {
-				sell = IsShareActionPossible(TestShareCommand<Commands::ShareMarketTrade>(target, false, uint32_t{1}, Money{0}));
-			}
-			tender = IsShareActionPossible(TestShareCommand<Commands::ShareTenderCreate>(target, Money{1}, false));
-			tender_private = IsShareActionPossible(TestShareCommand<Commands::ShareTenderCreate>(target, Money{SHARE_MAX_TENDER_PRICE}, true));
-			for (const Company *other : Company::Iterate()) {
-				if (other->index == _local_company) continue;
-				/* A company which may not give property away must ask at least this. */
-				offer = IsShareActionPossible(TestShareCommand<Commands::ShareOfferCreate>(other->index, target, uint32_t{1}, GetShareHoldingValue(c, 1)));
-				break;
-			}
-			dividend = target == _local_company;
-			/* A missing approval of the parent is explained by the error message. */
-			if (target == _local_company) {
-				const CommandCost test = TestShareCommand<Commands::ShareIssue>(uint32_t{1}, Money{0});
-				issue = IsShareActionPossible(test) || test.GetErrorMessage() == STR_ERROR_SHARES_ISSUE_APPROVAL || test.GetErrorMessage() == STR_ERROR_SHARES_PRICE_LIMIT ||
-						test.GetErrorMessage() == STR_ERROR_SHARES_ISSUE_TOO_SMALL;
-			}
-			issue_approve = TestShareCommand<Commands::ShareIssueApprove>(target, uint32_t{0}).Succeeded();
+		if (c == nullptr || !Company::IsValidID(_local_company) || !_settings_game.economy.allow_shares) {
+			const std::pair<WidgetID, StringID> buttons[] = {
+				{WID_CS_BUY, STR_SHARES_BUY_TOOLTIP}, {WID_CS_SELL, sell_tip}, {WID_CS_TENDER, STR_SHARES_TENDER_TOOLTIP},
+				{WID_CS_TENDER_PRIVATE, STR_SHARES_TENDER_PRIVATE_TOOLTIP}, {WID_CS_OFFER, STR_SHARES_OFFER_TOOLTIP},
+				{WID_CS_DIVIDEND, STR_SHARES_DIVIDEND_TOOLTIP}, {WID_CS_ISSUE, STR_SHARES_ISSUE_TOOLTIP},
+				{WID_CS_ISSUE_SELF, STR_SHARES_ISSUE_SELF_TOOLTIP}, {WID_CS_ISSUE_PARENT, STR_SHARES_ISSUE_PARENT_TOOLTIP},
+				{WID_CS_ISSUE_APPROVE, STR_SHARES_ISSUE_APPROVE_TOOLTIP},
+			};
+			for (const auto &[widget, tip] : buttons) set(widget, tip, STR_SHARES_NOTE_SPECTATOR);
+			return;
 		}
 
-		this->SetWidgetDisabledState(WID_CS_BUY, !buy);
-		this->SetWidgetDisabledState(WID_CS_SELL, !sell);
-		this->SetWidgetDisabledState(WID_CS_TENDER, !tender);
-		this->SetWidgetDisabledState(WID_CS_TENDER_PRIVATE, !tender_private);
-		this->SetWidgetDisabledState(WID_CS_OFFER, !offer);
-		this->SetWidgetDisabledState(WID_CS_DIVIDEND, !dividend);
-		this->SetWidgetDisabledState(WID_CS_ISSUE, !issue);
-		this->SetWidgetDisabledState(WID_CS_ISSUE_APPROVE, !issue_approve);
-		this->GetWidget<NWidgetCore>(WID_CS_SELL)->SetToolTip(this->IsPublishButton() ? STR_SHARES_PUBLISH_TOOLTIP : STR_SHARES_SELL_TOOLTIP);
+		const CompanyID target = c->index;
+		const bool own = target == _local_company;
+
+		set(WID_CS_BUY, STR_SHARES_BUY_TOOLTIP, GetShareButtonRefusal(Commands::ShareMarketTrade,
+				TestShareCommand<Commands::ShareMarketTrade>(target, true, uint32_t{1}, Money{INT64_MAX}), STR_SHARES_REASON_MARKET_EMPTY));
+		if (publish) {
+			this->reasons.Set(this, WID_CS_SELL, sell_tip, PublishReason(c));
+		} else {
+			set(WID_CS_SELL, sell_tip, GetShareButtonRefusal(Commands::ShareMarketTrade,
+					TestShareCommand<Commands::ShareMarketTrade>(target, false, uint32_t{1}, Money{0}), STR_SHARES_REASON_NOTHING_HELD));
+		}
+		set(WID_CS_TENDER, STR_SHARES_TENDER_TOOLTIP, GetShareButtonRefusal(Commands::ShareTenderCreate,
+				TestShareCommand<Commands::ShareTenderCreate>(target, Money{1}, false)));
+		set(WID_CS_TENDER_PRIVATE, STR_SHARES_TENDER_PRIVATE_TOOLTIP, GetShareButtonRefusal(Commands::ShareTenderCreate,
+				TestShareCommand<Commands::ShareTenderCreate>(target, Money{SHARE_MAX_TENDER_PRICE}, true)));
+
+		StringID offer = STR_SHARES_REASON_UNAVAILABLE;
+		for (const Company *other : Company::Iterate()) {
+			if (other->index == _local_company) continue;
+			/* A company which may not give property away must ask at least this. */
+			offer = GetShareButtonRefusal(Commands::ShareOfferCreate,
+					TestShareCommand<Commands::ShareOfferCreate>(other->index, target, uint32_t{1}, GetShareHoldingValue(c, 1)), STR_SHARES_REASON_NOTHING_HELD);
+			break;
+		}
+		set(WID_CS_OFFER, STR_SHARES_OFFER_TOOLTIP, offer);
+		set(WID_CS_DIVIDEND, STR_SHARES_DIVIDEND_TOOLTIP, own ? STR_NULL : STR_SHARES_REASON_OWN_ONLY);
+
+		/* A missing approval of the parent is explained by the error message. */
+		StringID issue = STR_SHARES_REASON_OWN_ONLY;
+		StringID issue_self = STR_SHARES_REASON_OWN_ONLY;
+		StringID issue_parent = STR_SHARES_REASON_PARENT_ONLY;
+		if (own) {
+			const CommandCost market = TestShareCommand<Commands::ShareIssue>(uint32_t{1}, Money{0});
+			issue = GetShareButtonRefusal(Commands::ShareIssue, market);
+			if (issue == STR_ERROR_SHARES_ISSUE_APPROVAL || issue == STR_ERROR_SHARES_PRICE_LIMIT || issue == STR_ERROR_SHARES_ISSUE_TOO_SMALL) issue = STR_NULL;
+			issue_self = GetShareButtonRefusal(Commands::ShareAllot, TestShareCommand<Commands::ShareAllot>(target, uint32_t{1}, Money{0}));
+			if (issue_self == STR_ERROR_SHARES_ISSUE_APPROVAL) issue_self = STR_NULL;
+		} else {
+			issue_parent = GetShareButtonRefusal(Commands::ShareAllot, TestShareCommand<Commands::ShareAllot>(target, uint32_t{1}, Money{INT64_MAX}));
+			if (issue_parent == STR_ERROR_SHARES_ISSUE_TOO_SMALL) issue_parent = STR_NULL;
+			if (issue_parent == STR_ERROR_SHARES_NOT_PARENT) issue_parent = STR_SHARES_REASON_PARENT_ONLY;
+		}
+		set(WID_CS_ISSUE, STR_SHARES_ISSUE_TOOLTIP, issue);
+		set(WID_CS_ISSUE_SELF, STR_SHARES_ISSUE_SELF_TOOLTIP, issue_self);
+		set(WID_CS_ISSUE_PARENT, STR_SHARES_ISSUE_PARENT_TOOLTIP, issue_parent);
+
+		StringID approve = GetShareStrictRefusal(Commands::ShareIssueApprove, TestShareCommand<Commands::ShareIssueApprove>(target, uint32_t{0}));
+		if (approve == STR_ERROR_SHARES_NOT_PARENT) approve = STR_SHARES_REASON_PARENT_ONLY;
+		set(WID_CS_ISSUE_APPROVE, STR_SHARES_ISSUE_APPROVE_TOOLTIP, approve);
+	}
+
+	bool OnTooltip([[maybe_unused]] Point pt, WidgetID widget, TooltipCloseCondition close_cond) override
+	{
+		return this->reasons.ShowTooltip(this, widget, close_cond);
 	}
 
 	void OnPaint() override
 	{
-		const SharePropertyScope property;
+		const SharePropertyDisplayScope property;
 		this->vscroll->SetCount(this->GetHolders().size());
 		this->UpdateButtons();
 		this->DrawWidgets();
@@ -465,6 +561,18 @@ struct CompanySharesWindow : public Window {
 				this->Query(widget, STR_SHARES_QUERY_ISSUE_APPROVE, fmt::format("{}", c->share_issue_approver == _local_company ? c->share_issue_approved : GetShareTradeBlock(c)));
 				break;
 
+			case WID_CS_ISSUE_SELF: {
+				/* Suggest what can be sold within a month, as every share of its own lowers the value of the others. */
+				uint32_t shares = GetShareWindowIntakeRoom(c);
+				if (GetParentCompany(c->index) != CompanyID::Invalid() && c->share_issue_approved != 0) shares = std::min(shares, c->share_issue_approved);
+				this->Query(widget, STR_SHARES_QUERY_ISSUE_SELF, fmt::format("{}", shares));
+				break;
+			}
+
+			case WID_CS_ISSUE_PARENT:
+				this->Query(widget, STR_SHARES_QUERY_ISSUE_PARENT, fmt::format("{}", GetShareTradeBlock(c)));
+				break;
+
 			case WID_CS_MARKET:
 				ShowShareMarket();
 				break;
@@ -477,7 +585,8 @@ struct CompanySharesWindow : public Window {
 				DropDownList list;
 				for (const Company *other : Company::Iterate()) {
 					if (other->index == _local_company) continue;
-					list.push_back(MakeDropDownListStringItem(GetString(STR_SHARES_DROPDOWN_COMPANY, other->index, other->index), other->index.base()));
+					list.push_back(MakeDropDownListIconItem(GetSpriteSize(SPR_COMPANY_ICON), SPR_COMPANY_ICON, GetCompanyPalette(other->index),
+							GetString(STR_SHARES_DROPDOWN_COMPANY, other->index, other->index), other->index.base()));
 				}
 				if (!list.empty()) ShowDropDownList(this, std::move(list), -1, widget);
 				break;
@@ -618,6 +727,35 @@ struct CompanySharesWindow : public Window {
 				break;
 			}
 
+			case WID_CS_ISSUE_SELF: {
+				const auto shares = ParseShareCount(*str);
+				if (!shares.has_value()) return;
+				if (TestShareCommand<Commands::ShareAllot>(target, *shares, Money{0}).Failed()) {
+					Command<Commands::ShareAllot>::Post(STR_ERROR_CAN_T_ISSUE_SHARES, target, *shares, Money{0});
+					return;
+				}
+				const uint32_t drop = GetSharePercent(*shares, c->shares.Issued() + *shares);
+				this->Confirm(GetEncodedString(STR_SHARES_CONFIRM_ISSUE_SELF, *shares, drop, 2), [target, n = *shares]() {
+					Command<Commands::ShareAllot>::Post(STR_ERROR_CAN_T_ISSUE_SHARES, target, n, Money{0});
+				});
+				break;
+			}
+
+			case WID_CS_ISSUE_PARENT: {
+				const auto shares = ParseShareCount(*str);
+				if (!shares.has_value()) return;
+				const CommandCost test = TestShareCommand<Commands::ShareAllot>(target, *shares, Money{INT64_MAX});
+				if (test.Failed()) {
+					Command<Commands::ShareAllot>::Post(STR_ERROR_CAN_T_ISSUE_SHARES, target, *shares, Money{INT64_MAX});
+					return;
+				}
+				const Money cost = test.GetCost();
+				this->Confirm(GetEncodedString(STR_SHARES_CONFIRM_ISSUE_PARENT, *shares, cost, target), [target, n = *shares, cost]() {
+					Command<Commands::ShareAllot>::Post(STR_ERROR_CAN_T_ISSUE_SHARES, target, n, cost);
+				});
+				break;
+			}
+
 			case WID_CS_ISSUE_APPROVE: {
 				const auto shares = ParseShareCount(*str);
 				if (!shares.has_value()) return;
@@ -671,6 +809,8 @@ static constexpr std::initializer_list<NWidgetPart> _nested_company_shares_widge
 	EndContainer(),
 	NWidget(NWID_HORIZONTAL, NWidContainerFlag::EqualSize),
 		NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_CS_ISSUE), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_SHARES_ISSUE_BUTTON, STR_SHARES_ISSUE_TOOLTIP),
+		NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_CS_ISSUE_SELF), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_SHARES_ISSUE_SELF_BUTTON, STR_SHARES_ISSUE_SELF_TOOLTIP),
+		NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_CS_ISSUE_PARENT), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_SHARES_ISSUE_PARENT_BUTTON, STR_SHARES_ISSUE_PARENT_TOOLTIP),
 		NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_CS_ISSUE_APPROVE), SetFill(1, 0), SetResize(1, 0), SetStringTip(STR_SHARES_ISSUE_APPROVE_BUTTON, STR_SHARES_ISSUE_APPROVE_TOOLTIP),
 	EndContainer(),
 };
@@ -702,6 +842,7 @@ struct ShareMarketWindow : public Window {
 
 	ShareMarketWindow(WindowDesc &desc, WindowNumber window_number) : Window(desc)
 	{
+		ResetSharePropertyDisplay();
 		this->CreateNestedTree();
 		this->vscroll = this->GetScrollbar(WID_SM_SCROLLBAR);
 		this->FinishInitNested(window_number);
@@ -829,7 +970,7 @@ struct ShareMarketWindow : public Window {
 
 	void OnPaint() override
 	{
-		const SharePropertyScope property;
+		const SharePropertyDisplayScope property;
 		this->vscroll->SetCount(Company::GetNumItems());
 		this->DrawWidgets();
 	}
@@ -889,6 +1030,7 @@ void ShowShareMarket()
 
 /** Window with the open bilateral offers and tender offers. */
 struct ShareOffersWindow : public Window {
+	ButtonReasons reasons; ///< Why buttons are disabled.
 	Scrollbar *vscroll = nullptr;  ///< Scrollbar of the list.
 	ShareOfferID selected = 0;     ///< Selected offer or tender offer, their identifiers are distinct. 0 for none.
 	ShareOfferID queried = 0;      ///< Tender offer the number of shares was asked for.
@@ -896,6 +1038,7 @@ struct ShareOffersWindow : public Window {
 
 	ShareOffersWindow(WindowDesc &desc, WindowNumber window_number) : Window(desc)
 	{
+		ResetSharePropertyDisplay();
 		this->CreateNestedTree();
 		this->vscroll = this->GetScrollbar(WID_SO_SCROLLBAR);
 		this->FinishInitNested(window_number);
@@ -979,7 +1122,6 @@ struct ShareOffersWindow : public Window {
 				id = r.id;
 				line = GetString(STR_SHARES_MONEY_LINE, r.id, CompanyName(r.sender), r.amount, CompanyName(r.dest));
 				const Company *sender = Company::GetIfValid(r.sender);
-				const uint32_t issued = sender == nullptr ? 0 : sender->shares.Issued();
 				const uint32_t held = sender == nullptr ? 0 : sender->shares.Issued() - sender->shares.Get(SHARE_HOLDER_MARKET);
 				const Money market = GetShareTransferPayment(r.sender, r.dest, r.amount).value_or(0);
 				detail = GetString(STR_SHARES_MONEY_DETAIL, GetSharePercent(GetShareMoneyVotes(r), held), 2, market);
@@ -1032,44 +1174,52 @@ struct ShareOffersWindow : public Window {
 		}
 	}
 
-	/** Enable the buttons whose commands can be used with the selected entry. */
+	/** Enable the buttons whose commands can be used with the selected entry, and remember why the others cannot be. */
 	void UpdateButtons()
 	{
-		bool accept = false;
-		bool reject = false;
-		bool approve = false;
-		bool tender_accept = false;
-		bool withdraw = false;
+		StringID accept = STR_SHARES_REASON_SELECT;
+		StringID reject = STR_SHARES_REASON_SELECT;
+		StringID approve = STR_SHARES_REASON_SELECT;
+		StringID tender_accept = STR_SHARES_REASON_SELECT;
+		StringID withdraw = STR_SHARES_REASON_SELECT;
 
-		if (Company::IsValidID(_local_company)) {
-			if (const ShareOffer *o = this->GetSelectedOffer(); o != nullptr) {
-				auto possible = [o](ShareOfferAction action) {
-					return TestShareCommand<Commands::ShareOfferRespond>(o->id, action, Money{INT64_MAX}).Succeeded();
-				};
-				accept = possible(ShareOfferAction::Accept);
-				reject = possible(ShareOfferAction::Reject);
-				/* The command also takes an approval which changes nothing. */
-				approve = ShareOfferNeedsApproval(*o) && possible(ShareOfferAction::Approve);
-				withdraw = possible(ShareOfferAction::Cancel);
-			} else if (const ShareTender *t = this->GetSelectedTender(); t != nullptr) {
-				tender_accept = TestShareCommand<Commands::ShareTenderRespond>(t->id, ShareTenderAction::Accept, uint32_t{1}).Succeeded();
-				withdraw = TestShareCommand<Commands::ShareTenderRespond>(t->id, ShareTenderAction::Withdraw, uint32_t{0}).Succeeded();
-			} else if (const ShareMoneyRequest *r = this->GetSelectedRequest(); r != nullptr) {
-				approve = TestShareCommand<Commands::ShareMoneyApprove>(r->id).Succeeded();
-				withdraw = r->sender == _local_company;
-			}
+		if (!Company::IsValidID(_local_company)) {
+			accept = reject = approve = tender_accept = withdraw = STR_SHARES_NOTE_SPECTATOR;
+		} else if (const ShareOffer *o = this->GetSelectedOffer(); o != nullptr) {
+			auto why = [o](ShareOfferAction action) {
+				return GetShareStrictRefusal(Commands::ShareOfferRespond, TestShareCommand<Commands::ShareOfferRespond>(o->id, action, Money{INT64_MAX}));
+			};
+			accept = why(ShareOfferAction::Accept);
+			reject = why(ShareOfferAction::Reject);
+			/* The command also takes an approval which changes nothing. */
+			approve = ShareOfferNeedsApproval(*o) ? why(ShareOfferAction::Approve) : STR_SHARES_REASON_NO_APPROVAL;
+			withdraw = why(ShareOfferAction::Cancel);
+			tender_accept = STR_SHARES_REASON_WRONG_KIND;
+		} else if (const ShareTender *t = this->GetSelectedTender(); t != nullptr) {
+			accept = reject = approve = STR_SHARES_REASON_WRONG_KIND;
+			tender_accept = GetShareStrictRefusal(Commands::ShareTenderRespond, TestShareCommand<Commands::ShareTenderRespond>(t->id, ShareTenderAction::Accept, uint32_t{1}));
+			withdraw = GetShareStrictRefusal(Commands::ShareTenderRespond, TestShareCommand<Commands::ShareTenderRespond>(t->id, ShareTenderAction::Withdraw, uint32_t{0}));
+		} else if (const ShareMoneyRequest *r = this->GetSelectedRequest(); r != nullptr) {
+			accept = reject = tender_accept = STR_SHARES_REASON_WRONG_KIND;
+			approve = GetShareStrictRefusal(Commands::ShareMoneyApprove, TestShareCommand<Commands::ShareMoneyApprove>(r->id));
+			withdraw = r->sender == _local_company ? STR_NULL : STR_SHARES_REASON_SENDER_ONLY;
 		}
 
-		this->SetWidgetDisabledState(WID_SO_ACCEPT, !accept);
-		this->SetWidgetDisabledState(WID_SO_REJECT, !reject);
-		this->SetWidgetDisabledState(WID_SO_APPROVE, !approve);
-		this->SetWidgetDisabledState(WID_SO_TENDER_ACCEPT, !tender_accept);
-		this->SetWidgetDisabledState(WID_SO_WITHDRAW, !withdraw);
+		this->reasons.Set(this, WID_SO_ACCEPT, STR_SHARES_ACCEPT_TOOLTIP, accept);
+		this->reasons.Set(this, WID_SO_REJECT, STR_SHARES_REJECT_TOOLTIP, reject);
+		this->reasons.Set(this, WID_SO_APPROVE, STR_SHARES_APPROVE_TOOLTIP, approve);
+		this->reasons.Set(this, WID_SO_TENDER_ACCEPT, STR_SHARES_TENDER_ACCEPT_TOOLTIP, tender_accept);
+		this->reasons.Set(this, WID_SO_WITHDRAW, STR_SHARES_WITHDRAW_TOOLTIP, withdraw);
+	}
+
+	bool OnTooltip([[maybe_unused]] Point pt, WidgetID widget, TooltipCloseCondition close_cond) override
+	{
+		return this->reasons.ShowTooltip(this, widget, close_cond);
 	}
 
 	void OnPaint() override
 	{
-		const SharePropertyScope property;
+		const SharePropertyDisplayScope property;
 		this->vscroll->SetCount(std::max<size_t>(CountEntries(), 1));
 		this->UpdateButtons();
 		this->DrawWidgets();

@@ -20,12 +20,14 @@
 #include "dropdown_func.h"
 #include "dropdown_type.h"
 #include "error.h"
+#include "gfx_func.h"
 #include "group.h"
 #include "news_func.h"
 #include "querystring_gui.h"
 #include "share_base.h"
 #include "share_cmd.h"
 #include "share_func.h"
+#include "share_gui.h"
 #include "station_base.h"
 #include "station_map.h"
 #include "strings_func.h"
@@ -41,6 +43,7 @@
 #include "table/sprites.h"
 #include "table/strings.h"
 
+#include <chrono>
 #include <map>
 
 #include "safeguards.h"
@@ -82,6 +85,7 @@ struct AssetListRow {
 };
 
 struct AssetTransferWindow : Window {
+	ButtonReasons reasons; ///< Why buttons are disabled.
 	WidgetID tab = WID_AT_TAB_FOUND;
 	std::vector<CompanyID> subsidiaries;
 	Scrollbar *child_scroll = nullptr;
@@ -102,6 +106,7 @@ struct AssetTransferWindow : Window {
 	Money confirmed_payment = 0; ///< Limit shown when opening the acceptance dialog.
 	std::vector<AssetListRow> rows;
 	std::vector<GroupID> dropdown_groups;
+	std::chrono::steady_clock::time_point planned{}; ///< When the transfer was last worked out.
 	Scrollbar *vscroll = nullptr;
 
 	static constexpr uint SUMMARY_LINES = 12;
@@ -189,6 +194,7 @@ struct AssetTransferWindow : Window {
 	/** Work out again what the selection, or the selected offer, would do. */
 	void Recalculate()
 	{
+		this->planned = std::chrono::steady_clock::now();
 		this->plan = {};
 		this->result = CommandCost();
 		switch (this->tab) {
@@ -241,19 +247,26 @@ struct AssetTransferWindow : Window {
 		std::map<StationID, const AssetStation *> stations;
 		for (const AssetStation &st : this->plan.stations) stations[st.station] = &st;
 
-		for (TileIndex tile(0); tile < Map::Size(); ++tile) {
-			if (!IsTileType(tile, TileType::Station)) continue;
-			auto it = stations.find(GetStationIndex(tile));
-			if (it == stations.end()) continue;
-			const AssetStation &st = *it->second;
-			if (!st.moves) {
-				/* The road may move even when the station stays. */
-				_asset_highlight.try_emplace(tile, AssetHighlight::Stays);
-				continue;
+		std::vector<std::vector<std::pair<TileIndex, const AssetStation *>>> found(ASSET_MAP_PARTS);
+		ForEachAssetMapPart([&](uint part, TileIndex begin, TileIndex end) {
+			for (TileIndex tile = begin; tile < end; ++tile) {
+				if (!IsTileType(tile, TileType::Station)) continue;
+				auto it = stations.find(GetStationIndex(tile));
+				if (it != stations.end()) found[part].emplace_back(tile, it->second);
 			}
-			/* A part which does not belong to the deciding department goes along. */
-			const bool deciding_part = HasBit(GetAssetStationTileDepartments(tile), to_underlying(st.decides));
-			_asset_highlight[tile] = deciding_part ? AssetHighlight::Moves : AssetHighlight::Along;
+		});
+
+		for (const auto &part : found) {
+			for (const auto &[tile, st] : part) {
+				if (!st->moves) {
+					/* The road may move even when the station stays. */
+					_asset_highlight.try_emplace(tile, AssetHighlight::Stays);
+					continue;
+				}
+				/* A part which does not belong to the deciding department goes along. */
+				const bool deciding_part = HasBit(GetAssetStationTileDepartments(tile), to_underlying(st->decides));
+				_asset_highlight[tile] = deciding_part ? AssetHighlight::Moves : AssetHighlight::Along;
+			}
 		}
 	}
 
@@ -267,8 +280,18 @@ struct AssetTransferWindow : Window {
 		this->Recalculate();
 	}
 
-	/** Vehicles and the map change without the share data changing. */
-	void OnHundredthTick() override { this->OnInvalidateData(); }
+	/**
+	 * Vehicles and the map change without the share data changing. Working out a transfer goes through the whole map,
+	 * which takes long, so it is not done every time.
+	 */
+	void OnHundredthTick() override
+	{
+		if (this->IsCurrent() && this->tab != WID_AT_TAB_FOUND && std::chrono::steady_clock::now() - this->planned < std::chrono::seconds(10)) {
+			this->SetDirty();
+			return;
+		}
+		this->OnInvalidateData();
+	}
 
 	std::string GetWidgetString(WidgetID widget, StringID stringid) const override
 	{
@@ -435,8 +458,12 @@ struct AssetTransferWindow : Window {
 
 	void SetAction(WidgetID widget, StringID refusal, StringID tip)
 	{
-		this->SetWidgetDisabledState(widget, refusal != STR_NULL);
-		this->GetWidget<NWidgetCore>(widget)->SetToolTip(refusal != STR_NULL ? refusal : tip);
+		this->reasons.Set(this, widget, tip, refusal);
+	}
+
+	bool OnTooltip([[maybe_unused]] Point pt, WidgetID widget, TooltipCloseCondition close_cond) override
+	{
+		return this->reasons.ShowTooltip(this, widget, close_cond);
 	}
 
 	void OnPaint() override
@@ -456,7 +483,7 @@ struct AssetTransferWindow : Window {
 			this->SetAction(WID_AT_CANCEL, found && it->seller == this->GetCompany() ? refusal : STR_ASSET_OUTGOING_TIP, STR_ASSET_OUTGOING_TIP);
 		} else {
 			for (WidgetID d = 0; d < ASSET_VEHICLE_DEPARTMENTS; d++) {
-				this->SetWidgetDisabledState(WID_AT_GROUPS + d, this->selection.vehicles[d].mode != AssetSelectMode::Some);
+				this->SetAction(WID_AT_GROUPS + d, this->selection.vehicles[d].mode != AssetSelectMode::Some ? STR_ASSET_REASON_GROUPS_MODE : STR_NULL, STR_ASSET_GROUPS_TOOLTIP);
 			}
 			this->SetAction(WID_AT_DEST, this->tab == WID_AT_TAB_SPINOFF ? STR_ASSET_TAB_SPINOFF_TIP :
 					Company::GetNumItems() <= 1 ? STR_ASSET_NO_DEST : STR_NULL, STR_ASSET_DEST_TOOLTIP);
@@ -503,7 +530,7 @@ struct AssetTransferWindow : Window {
 			return;
 		}
 		if (widget >= WID_AT_GROUPS && widget < WID_AT_DEST) {
-			this->ShowGroupList(widget);
+			ShowDropDownList(this, this->BuildGroupList(widget), -1, widget, 0, DropDownOption::Persist);
 			return;
 		}
 
@@ -523,7 +550,8 @@ struct AssetTransferWindow : Window {
 				DropDownList list;
 				for (const Company *c : Company::Iterate()) {
 					if (c->index == this->GetCompany()) continue;
-					list.push_back(MakeDropDownListStringItem(GetString(STR_SHARES_DROPDOWN_COMPANY, c->index, c->index), static_cast<int>(c->index.base())));
+					list.push_back(MakeDropDownListIconItem(GetSpriteSize(SPR_COMPANY_ICON), SPR_COMPANY_ICON, GetCompanyPalette(c->index),
+							GetString(STR_SHARES_DROPDOWN_COMPANY, c->index, c->index), static_cast<int>(c->index.base())));
 				}
 				ShowDropDownList(this, std::move(list), this->dest.base(), widget);
 				break;
@@ -601,8 +629,8 @@ struct AssetTransferWindow : Window {
 		}
 	}
 
-	/** Show the groups of a department to tick. */
-	void ShowGroupList(WidgetID widget)
+	/** The groups of a department as a list to tick, filling #dropdown_groups along the way. */
+	DropDownList BuildGroupList(WidgetID widget)
 	{
 		const AssetDepartment d = static_cast<AssetDepartment>(widget - WID_AT_GROUPS);
 		const VehicleType type = d == AssetDepartment::Rail ? VehicleType::Train : d == AssetDepartment::Water ? VehicleType::Ship :
@@ -633,7 +661,7 @@ struct AssetTransferWindow : Window {
 					static_cast<int>(this->dropdown_groups.size()), below_ticked, below_ticked, depth));
 			if (depth < 100) push_children(g->index, depth + 1);
 		}
-		ShowDropDownList(this, std::move(list), -1, widget);
+		return list;
 	}
 
 	void OnDropdownSelect(WidgetID widget, int index, [[maybe_unused]] int click_result) override
@@ -653,7 +681,8 @@ struct AssetTransferWindow : Window {
 			if (std::erase(chosen.groups, id) == 0) chosen.groups.push_back(id);
 		}
 		this->Recalculate();
-		this->ShowGroupList(widget);
+		/* Change the list where it is: a list opened anew takes the item under the cursor as chosen again. */
+		ReplaceDropDownList(this, this->BuildGroupList(widget), -1);
 	}
 
 	void OnQueryTextFinished(std::optional<std::string> str) override
@@ -773,7 +802,7 @@ static constexpr std::initializer_list<NWidgetPart> _nested_asset_transfer_widge
 				NWidget(WWT_TEXT, Colours::Invalid), SetFill(1, 0), SetResize(1, 0), SetPadding(WidgetDimensions::unscaled.framerect), SetStringTip(STR_ASSET_CHILDREN, STR_ASSET_CHILDREN_TIP),
 			EndContainer(),
 			NWidget(NWID_HORIZONTAL),
-				NWidget(WWT_PANEL, Colours::Brown, WID_AT_CHILDREN), SetToolTip(STR_ASSET_CHILDREN_TIP), SetScrollbar(WID_AT_CHILD_SCROLLBAR), SetResize(1, 1), SetFill(1, 1), EndContainer(),
+				NWidget(WWT_PANEL, Colours::Grey, WID_AT_CHILDREN), SetToolTip(STR_ASSET_CHILDREN_TIP), SetScrollbar(WID_AT_CHILD_SCROLLBAR), SetResize(1, 1), SetFill(1, 1), EndContainer(),
 				NWidget(NWID_VERTICAL),
 					NWidget(NWID_VSCROLLBAR, Colours::Grey, WID_AT_CHILD_SCROLLBAR),
 					NWidget(WWT_RESIZEBOX, Colours::Grey),

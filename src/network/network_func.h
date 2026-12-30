@@ -62,7 +62,7 @@ void NetworkUpdateClientInfo(ClientID client_id);
 void NetworkClientsToSpectators(CompanyID cid);
 bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, std::string_view join_server_password = {}, std::string_view join_company_password = {});
 void NetworkClientJoinGame();
-void NetworkClientRequestMove(CompanyID company, std::string_view pass = {});
+void NetworkClientRequestMove(CompanyID company, std::string_view pass = {}, bool as_parent = false);
 void NetworkClientSendRcon(std::string_view password, std::string_view command);
 void NetworkClientSendSettingsPassword(std::string_view password);
 void NetworkClientSendChat(NetworkAction action, NetworkChatDestinationType type, int dest, std::string_view msg, NetworkTextMessageData data = NetworkTextMessageData());
@@ -90,7 +90,7 @@ void NetworkServerNewCompany(const Company *company, NetworkClientInfo *ci);
 bool NetworkServerChangeClientName(ClientID client_id, const std::string &new_name);
 
 
-void NetworkServerDoMove(ClientID client_id, CompanyID company_id);
+void NetworkServerDoMove(ClientID client_id, CompanyID company_id, bool own_right = false);
 void NetworkServerForgetShareHome(CompanyID company);
 void NetworkServerEvictShareHome(CompanyID company);
 void NetworkServerInheritCompanyPassword(CompanyID from, CompanyID to);

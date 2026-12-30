@@ -45,7 +45,7 @@ struct NetworkClientInfo : NetworkClientInfoPool::PoolItem<&_networkclientinfo_p
 
 	static NetworkClientInfo *GetByClientID(ClientID client_id);
 
-	void UpdateShareHome(CompanyID destination);
+	void UpdateShareHome(CompanyID destination, bool own_right = false);
 	bool IsVisitingSubsidiary() const;
 };
 

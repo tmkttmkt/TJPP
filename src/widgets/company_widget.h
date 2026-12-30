@@ -61,6 +61,9 @@ enum CompanyWidgets : WidgetID {
 
 	WID_C_HAS_PASSWORD,               ///< Has company password lock.
 	WID_C_SELECT_MULTIPLAYER,         ///< Multiplayer selection panel.
+	WID_C_SELECT_AFFILIATION,         ///< Selection widget for coming from and leaving the parent company.
+	WID_C_PARENT_JOIN,                ///< Button to visit a subsidiary as player of the parent company.
+	WID_C_SETTLE,                     ///< Button to become a player of the visited subsidiary.
 	WID_C_COMPANY_PASSWORD,           ///< Button to set company password.
 	WID_C_COMPANY_JOIN,               ///< Button to join company.
 };

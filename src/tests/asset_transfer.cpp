@@ -35,6 +35,9 @@
 #include "../train.h"
 #include "../vehicle_func.h"
 #include "../water_map.h"
+#include "../tile_type.h"
+
+#include <random>
 
 #include "table/strings.h"
 
@@ -261,6 +264,30 @@ TEST_CASE("Asset transfer - a subsidiary gets part of the railway", "[shares][as
 	CHECK(w[0]->infrastructure.rail[0] == AssetTestWorld::RAIL_TILES - 10);
 	/* Without vehicles nobody needs access. */
 	CHECK(_share_state.agreements.empty());
+}
+
+TEST_CASE("Asset transfer - past earnings and expenses follow the moved vehicles", "[shares][assets]")
+{
+	AssetTestWorld w;
+	w.MakeSubsidiary(1);
+	const CompanyID sub(1);
+	Train *t = w.AddTrain(0, 18);
+	t->profit_last_year = Money{1000} << 8;
+	/* Expenses are stored as amounts which are not positive. */
+	w[0]->share_history.assign(3, ShareMonth{Money{900}, Money{-500}, Money{0}});
+
+	AssetSelection selection = RailArea(5, 21);
+	selection.vehicles[to_underlying(AssetDepartment::Rail)].mode = AssetSelectMode::All;
+	REQUIRE(RunAsCompany<Commands::AssetTransfer>(0, sub, Money{0}, Money{0}, selection).Succeeded());
+
+	CHECK(t->owner == sub);
+	REQUIRE(w[1]->share_history.size() == 3);
+	for (size_t i = 0; i < 3; i++) {
+		CHECK(w[0]->share_history[i].income == 0);
+		CHECK(w[0]->share_history[i].expenses == 0);
+		CHECK(w[1]->share_history[i].income == 900);
+		CHECK(w[1]->share_history[i].expenses == -500);
+	}
 }
 
 TEST_CASE("Asset transfer - trains keep the track they can get to", "[shares][assets]")
@@ -762,4 +789,206 @@ TEST_CASE("Asset transfer - the debt of a bankrupt company goes to those which g
 		REQUIRE(PlanAssetTransfer(plan, b, a, 0, RailArea(8, 14)).Succeeded());
 		CHECK(got == plan.value - 100000);
 	}
+}
+
+/* The other tests set up the figures they need. Companies in a game have all kinds of them at once, so go through random
+ * ones: losses, debts, deals between companies which hold each other, months passing and companies going away. */
+TEST_CASE("Shares - random operations with months and removals keep the books sound", "[shares][assets]")
+{
+	static constexpr uint COMPANIES = 8;
+	/* How often each kind of operation went through, or the test could pass without ever doing anything. */
+	std::array<uint, 14> done{};
+	uint allots = 0; // New shares for a company itself or for its parent.
+	for (uint seed = 0; seed < 12; seed++) {
+	CAPTURE(seed);
+	AssetTestWorld w(COMPANIES);
+	DebtPrices prices;
+	std::mt19937 random(seed);
+	auto below = [&](uint32_t n) { return static_cast<uint32_t>(random() % n); };
+	auto amount = [&](int64_t limit) { return Money{static_cast<int64_t>(random() % static_cast<uint64_t>(limit))}; };
+
+	/* Removing a company removes its stations, which looks at the area they cover. */
+	w.station->train_station = TileArea(w.Tile(5), 3, 1);
+	/* By number: removing a company may also delete trains of others which are on its track. */
+	std::vector<VehicleID> trains;
+	for (uint x = 8; x <= 20; x += 3) {
+		Train *t = w.AddTrain(0, x);
+		/* Removing a company follows the track from where its trains are, which takes a direction along the line. */
+		t->direction = Direction::NE;
+		trains.push_back(t->index);
+	}
+
+	for (uint step = 0; step < 600; step++) {
+		CAPTURE(step);
+		std::vector<CompanyID> ids;
+		for (const Company *c : Company::Iterate()) ids.push_back(c->index);
+		auto any = [&]() { return ids[below(static_cast<uint32_t>(ids.size()))]; };
+
+		Company *c = Company::Get(any());
+		switch (below(6)) {
+			case 0:
+				c->share_history.assign(below(SHARE_HISTORY_MONTHS + 1), ShareMonth{});
+				for (ShareMonth &month : c->share_history) month = ShareMonth{amount(1000000), -amount(1000000), amount(10000000)};
+				break;
+			case 1:
+				c->old_economy[0].income = amount(3000000);
+				c->old_economy[0].expenses = -amount(3000000);
+				c->num_valid_stat_ent = 1;
+				break;
+			case 2: c->money = amount(100000000) - (below(4) == 0 ? amount(50000000) : Money{0}); break;
+			case 3: c->current_loan = below(3) == 0 ? amount(30) * 10000 : Money{0}; break;
+			case 4: _share_state.market_cash = amount(1000000000); break;
+			default: break;
+		}
+		for (VehicleID id : trains) {
+			Train *t = Train::GetIfValid(id);
+			if (below(8) == 0 && t != nullptr) t->profit_last_year = amount(100000) << 8;
+		}
+
+		/* Act as one company, towards another one. */
+		const uint32_t actor = any().base();
+		const CompanyID other = any();
+		const CompanyID third = any();
+		const uint32_t shares = below(4) == 0 ? below(20000) + 1 : (below(10) + 1) * 500;
+		const Money price = amount(below(2) == 0 ? 1000 : 10000000);
+		const Money high{INT64_MAX};
+		auto land = [&]() {
+			const uint from = 5 + below(16);
+			AssetSelection selection = RailArea(from, from + below(22 - from));
+			if (below(2) == 0) selection.vehicles[to_underlying(AssetDepartment::Rail)].mode = AssetSelectMode::All;
+			return selection;
+		};
+
+		const uint kind = below(14);
+		auto note = [&](const CommandCost &res) { if (res.Succeeded()) done[kind]++; };
+		switch (kind) {
+			case 0: note(RunAsCompany<Commands::SharePublish>(actor, below(4) == 0 ? 0 : shares, Money{0})); break;
+			case 1: {
+				const bool buy = below(2) == 0;
+				note(RunAsCompany<Commands::ShareMarketTrade>(actor, other, buy, shares, buy ? high : Money{0}));
+				break;
+			}
+			case 2: note(RunAsCompany<Commands::ShareOfferCreate>(actor, other, below(2) == 0 ? CompanyID(actor) : third, shares, price)); break;
+			case 3:
+				if (!_share_state.offers.empty()) {
+					const ShareOffer offer = _share_state.offers[below(static_cast<uint32_t>(_share_state.offers.size()))];
+					const CompanyID parent = GetParentCompany(offer.seller);
+					if (parent != CompanyID::Invalid()) RunAsCompany<Commands::ShareOfferRespond>(parent.base(), offer.id, ShareOfferAction::Approve, high);
+					note(RunAsCompany<Commands::ShareOfferRespond>(offer.buyer.base(), offer.id, ShareOfferAction::Accept, high));
+				}
+				break;
+			case 4: note(RunAsCompany<Commands::ShareTenderCreate>(actor, other, price + 1, below(3) == 0)); break;
+			case 5:
+				if (!_share_state.tenders.empty()) {
+					const ShareTender tender = _share_state.tenders[below(static_cast<uint32_t>(_share_state.tenders.size()))];
+					/* Only holders can accept, so find one. */
+					CompanyID holder = CompanyID(actor);
+					uint32_t held = 0;
+					for (const ShareHolding &h : Company::Get(tender.target)->shares.Holdings()) {
+						if (h.holder == SHARE_HOLDER_MARKET || h.holder == tender.offerer) continue;
+						holder = h.holder;
+						held = h.shares;
+					}
+					if (held != 0) note(RunAsCompany<Commands::ShareTenderRespond>(holder.base(), tender.id, ShareTenderAction::Accept, std::min(shares, held)));
+				}
+				break;
+			case 6: note(RunAsCompany<Commands::ShareSetDividend>(actor, static_cast<uint8_t>(below(101)))); break;
+			case 7: {
+				/* Only public companies can issue shares. */
+				CompanyID issuer = CompanyID(actor);
+				for (const Company *x : Company::Iterate()) {
+					if (x->shares_public && (below(2) == 0 || !Company::Get(issuer)->shares_public)) issuer = x->index;
+				}
+				const CompanyID parent = GetParentCompany(issuer);
+				const uint32_t issue = (below(4) + 1) * 100;
+				if (parent != CompanyID::Invalid()) RunAsCompany<Commands::ShareIssueApprove>(parent.base(), issuer, issue);
+				note(RunAsCompany<Commands::ShareIssue>(issuer.base(), issue, Money{0}));
+				/* New shares for the company itself, or for its parent. */
+				const CompanyID allotted = other;
+				const CompanyID owner = GetParentCompany(allotted);
+				if (owner != CompanyID::Invalid()) RunAsCompany<Commands::ShareIssueApprove>(owner.base(), allotted, issue);
+				const CommandCost allot = RunAsCompany<Commands::ShareAllot>((owner != CompanyID::Invalid() && below(2) == 0 ? owner : allotted).base(), allotted, issue, high);
+				if (allot.Succeeded()) allots++;
+				note(allot);
+				break;
+			}
+			case 8: {
+				RunAsCompany<Commands::ShareMoneyRequest>(actor, other, price);
+				if (!_share_state.money_requests.empty()) {
+					const ShareOfferID id = _share_state.money_requests.back().id;
+					for (CompanyID voter : ids) note(RunAsCompany<Commands::ShareMoneyApprove>(voter.base(), id));
+				}
+				break;
+			}
+			case 9:
+			case 10:
+				/* The land only moves between companies of one group at once, so make sure there is one. */
+				if (below(3) == 0 && other != CompanyID(actor) && Company::Get(other)->shares.Get(other) == Company::Get(other)->shares.Issued()) {
+					w.companies[other.base()]->shares.Move(other, CompanyID(actor), Company::Get(other)->shares.Issued());
+				}
+				note(RunAsCompany<Commands::AssetTransfer>(actor, other, below(2) == 0 ? Money{0} : price, Money{0}, land()));
+				break;
+			case 11:
+				if (!_share_state.asset_offers.empty()) {
+					const AssetOffer &offer = _share_state.asset_offers[below(static_cast<uint32_t>(_share_state.asset_offers.size()))];
+					note(RunAsCompany<Commands::AssetOfferRespond>(offer.buyer.base(), offer.id, ShareOfferAction::Accept, high));
+				}
+				break;
+			case 12:
+				_current_company = OWNER_NONE;
+				RecordShareMonths();
+				SharesMonthlyLoop();
+				if (below(3) == 0) PayShareDividends();
+				done[kind]++;
+				break;
+			case 13: {
+				/* A company goes bankrupt or is merged into another one, and a new one takes its number. */
+				if (below(4) != 0) break;
+				const CompanyID gone = any();
+				const CompanyID heir = below(2) == 0 ? any() : INVALID_OWNER;
+				if (gone == CompanyID(0) || gone == heir) break;
+				_current_company = OWNER_NONE;
+				if (heir == INVALID_OWNER) PursueBankruptDebt(Company::Get(gone), 0);
+				ChangeOwnershipOfCompanyItems(gone, heir);
+				delete Company::Get(gone);
+				Company *fresh = Company::CreateAtIndex(gone);
+				fresh->money = 1000000;
+				fresh->name = "Company";
+				fresh->president_name = "President";
+				w.companies[gone.base()] = fresh;
+				done[kind]++;
+				break;
+			}
+		}
+
+		CAPTURE(kind);
+		for (const Company *company : Company::Iterate()) {
+			CAPTURE(company->index);
+			uint64_t held = 0;
+			for (const ShareHolding &h : company->shares.Holdings()) {
+				held += h.shares;
+				REQUIRE((h.holder == SHARE_HOLDER_MARKET || Company::IsValidID(h.holder)));
+			}
+			REQUIRE(held == company->shares.Issued());
+			REQUIRE(company->current_loan >= 0);
+			for (const ShareMonth &month : company->share_history) {
+				REQUIRE(month.income >= 0);
+				REQUIRE(month.expenses <= 0);
+			}
+			/* Every price can be worked out. */
+			REQUIRE(GetShareValuation(company) >= 0);
+			REQUIRE(GetSharePrice(company, 100) >= 0);
+			const uint32_t market = company->shares.Get(SHARE_HOLDER_MARKET);
+			if (company->shares_public) REQUIRE(GetShareMinimumPrivatisationPrice(company, market) >= 0);
+			if (market > 0) GetShareBuyTotal(company, any(), std::min<uint32_t>(market, shares));
+		}
+		REQUIRE(_share_state.market_cash >= 0);
+	}
+	}
+	/* Every other kind has its own number, only the two cases of a transfer share one. */
+	for (uint kind : {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13}) {
+		CAPTURE(kind);
+		CHECK(done[kind] + (kind == 10 ? done[9] : 0) > 0);
+	}
+	CHECK(allots > 0);
 }

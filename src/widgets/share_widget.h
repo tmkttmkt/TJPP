@@ -27,6 +27,8 @@ enum CompanySharesWidgets : WidgetID {
 	WID_CS_OFFERS,         ///< Open the list of offers.
 	WID_CS_ISSUE,          ///< Issue new shares.
 	WID_CS_ISSUE_APPROVE,  ///< Allow a subsidiary to issue new shares.
+	WID_CS_ISSUE_SELF,     ///< Issue new shares to the company itself.
+	WID_CS_ISSUE_PARENT,   ///< Buy new shares of a subsidiary.
 };
 
 /** Widgets of the #ShareMarketWindow class. */

@@ -38,6 +38,8 @@
 #include "window_func.h"
 #include "core/random_func.hpp"
 
+#include <chrono>
+
 #include "safeguards.h"
 
 /** Buy and sell prices are this many thousandths above and below the value of the shares. */
@@ -252,6 +254,29 @@ static SharePropertyValues GetSharePropertyValues()
 	AddAssetPropertyValues(values);
 	if (_share_property_scopes != 0) _share_property = values;
 	return values;
+}
+
+/** Property as last added up for drawing windows. */
+static std::optional<SharePropertyValues> _share_display_property;
+static std::chrono::steady_clock::time_point _share_display_time; ///< When #_share_display_property was added up.
+
+SharePropertyDisplayScope::SharePropertyDisplayScope()
+{
+	/* Do not change what an outer scope works with. */
+	if (_share_property_scopes != 1) return;
+
+	const auto now = std::chrono::steady_clock::now();
+	if (!_share_display_property.has_value() || now - _share_display_time >= std::chrono::seconds(10)) {
+		_share_display_property = GetSharePropertyValues();
+		_share_display_time = now;
+	}
+	_share_property = _share_display_property;
+}
+
+/** Add up the property again the next time it is drawn. */
+void ResetSharePropertyDisplay()
+{
+	_share_display_property.reset();
 }
 
 /**
@@ -675,6 +700,7 @@ Money GetSharePrivatisationValuation(const Company *c)
  */
 Money GetSharePrice(const Company *c, uint32_t count)
 {
+	const SharePropertyScope property;
 	const int64_t issued = c->shares.Issued();
 	const int64_t part = 5 * issued - 2 * static_cast<int64_t>(c->shares.Get(SHARE_HOLDER_MARKET));
 	const Money flat = GetShareFlatPart(c, c->dividend_paid);

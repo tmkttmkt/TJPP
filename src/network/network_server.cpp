@@ -1850,16 +1850,19 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMove(Packet &p)
 	if (this->status != ClientStatus::Active) return this->SendError(NetworkErrorCode::NotExpected);
 
 	CompanyID company_id = (Owner)p.Recv_uint8();
+	const bool as_parent = p.Recv_bool();
 
 	/* Check if the company is valid, we don't allow moving to AI companies */
 	if (company_id != COMPANY_SPECTATOR && !Company::IsValidHumanID(company_id)) return NetworkRecvStatus::Okay;
 
 	/* Check if we require a password for this company */
 	// Key access: !Company::Get(company_id)->allow_list.Contains(this->peer_public_key)
-	/* Players of a parent company may join the companies below it without their password. */
+	/* Players of a parent company may come into the companies below it as such, without their password, and stay players
+	 * of their own company. Anyone who joins a company needs its password, except for the own company. */
 	const NetworkClientInfo *ci = NetworkClientInfo::GetByClientID(this->client_id);
 	const CompanyID home = GetClientShareHome(ci);
-	if (company_id != COMPANY_SPECTATOR && !IsInShareGroup(home, company_id) && !_network_company_states[company_id].password.empty()) {
+	if (as_parent && !IsInShareGroup(home, company_id)) return NetworkRecvStatus::Okay;
+	if (company_id != COMPANY_SPECTATOR && !as_parent && company_id != home && !_network_company_states[company_id].password.empty()) {
 		/* we need a password from the client - should be in this packet */
 		std::string password = p.Recv_string(NETWORK_PASSWORD_LENGTH);
 
@@ -1871,7 +1874,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMove(Packet &p)
 	}
 
 	/* if we get here we can move the client */
-	NetworkServerDoMove(this->client_id, company_id);
+	NetworkServerDoMove(this->client_id, company_id, !as_parent);
 	return NetworkRecvStatus::Okay;
 }
 
@@ -2502,7 +2505,7 @@ void NetworkServerInheritCompanyPassword(CompanyID from, CompanyID to)
  * @param client_id id of the client we want to move.
  * @param company_id id of the company we want to move the client to.
  */
-void NetworkServerDoMove(ClientID client_id, CompanyID company_id)
+void NetworkServerDoMove(ClientID client_id, CompanyID company_id, bool own_right)
 {
 	/* Only allow non-dedicated servers and normal clients to be moved */
 	if (client_id == ClientID::Server && _network_dedicated) return;
@@ -2511,13 +2514,19 @@ void NetworkServerDoMove(ClientID client_id, CompanyID company_id)
 	assert(ci != nullptr);
 
 	/* No need to waste network resources if the client is in the company already! */
-	if (ci->client_playas == company_id) return;
+	if (ci->client_playas == company_id) {
+		/* A visitor from the parent company can become a player of this one. */
+		if (!own_right || !Company::IsValidID(company_id) || ci->share_home == company_id) return;
+		ci->UpdateShareHome(company_id, true);
+		NetworkUpdateClientInfo(client_id);
+		return;
+	}
 
 	const CompanyID old_company = ci->client_playas;
 	/* Moves inside a corporate group are not announced. */
 	const CompanyID home = GetClientShareHome(ci);
 	const bool group_move = IsInShareGroup(home, old_company) && IsInShareGroup(home, company_id);
-	ci->UpdateShareHome(company_id);
+	ci->UpdateShareHome(company_id, own_right);
 
 	ci->client_playas = company_id;
 

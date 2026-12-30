@@ -2123,6 +2123,10 @@ static constexpr std::initializer_list<NWidgetPart> _nested_company_widgets = {
 							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_COMPANY_PASSWORD), SetStringTip(STR_COMPANY_VIEW_PASSWORD, STR_COMPANY_VIEW_PASSWORD_TOOLTIP),
 							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_COMPANY_JOIN), SetStringTip(STR_COMPANY_VIEW_JOIN, STR_COMPANY_VIEW_JOIN_TOOLTIP),
 						EndContainer(),
+						NWidget(NWID_SELECTION, Colours::Invalid, WID_C_SELECT_AFFILIATION),
+							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_PARENT_JOIN), SetStringTip(STR_COMPANY_VIEW_PARENT_JOIN_BUTTON, STR_COMPANY_VIEW_PARENT_JOIN_TOOLTIP),
+							NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_C_SETTLE), SetStringTip(STR_COMPANY_VIEW_SETTLE_BUTTON, STR_COMPANY_VIEW_SETTLE_TOOLTIP),
+						EndContainer(),
 					EndContainer(),
 				EndContainer(),
 			EndContainer(),
@@ -2149,6 +2153,7 @@ static constexpr VehicleTypeIndexArray<const StringID> _company_view_vehicle_cou
  */
 struct CompanyWindow : Window
 {
+	ButtonReasons reasons; ///< Why buttons are disabled.
 	/** WID_C_CAPTION does not have a query string, so it can be safely used as invalid value. */
 	static constexpr CompanyWidgets INVALID_QUERY_WIDGET = WID_C_CAPTION;
 
@@ -2164,6 +2169,10 @@ struct CompanyWindow : Window
 		CWP_MP_C_PWD = 0, ///< Display the company password button.
 		CWP_MP_C_JOIN,    ///< Display the join company button.
 
+		/* Display planes of the #WID_C_SELECT_AFFILIATION selection widget. */
+		CWP_AFF_PARENT = 0, ///< Display the button to visit as player of the parent company.
+		CWP_AFF_SETTLE,     ///< Display the button to become a player of this company.
+
 		/* Display planes of the #WID_C_SELECT_VIEW_BUILD_HQ selection widget. */
 		CWP_VB_VIEW = 0,  ///< Display the view button
 		CWP_VB_BUILD,     ///< Display the build button
@@ -2178,6 +2187,11 @@ struct CompanyWindow : Window
 		this->InitNested(window_number);
 		this->owner = (Owner)this->window_number;
 		this->OnInvalidateData();
+	}
+
+	bool OnTooltip([[maybe_unused]] Point pt, WidgetID widget, TooltipCloseCondition close_cond) override
+	{
+		return this->reasons.ShowTooltip(this, widget, close_cond);
 	}
 
 	void OnPaint() override
@@ -2235,10 +2249,19 @@ struct CompanyWindow : Window
 			/* Multiplayer buttons. */
 			reinit |= this->GetWidget<NWidgetStacked>(WID_C_SELECT_MULTIPLAYER)->SetDisplayedPlane((!_networking) ? ((!local && !c->is_ai && IsInShareGroup(GetShareHome(), c->index)) ? (int)CWP_MP_C_JOIN : (int)SZSP_NONE) : (int)(local ? CWP_MP_C_PWD : CWP_MP_C_JOIN));
 
+			{
+				/* Coming from the parent company keeps one a player of it, which is separate from joining. */
+				int plane = SZSP_NONE;
+				const CompanyID home = GetShareHome();
+				if (_networking && _settings_game.economy.allow_shares && !c->is_ai && home != c->index && IsInShareGroup(home, c->index)) {
+					plane = local ? CWP_AFF_SETTLE : CWP_AFF_PARENT;
+				}
+				reinit |= this->GetWidget<NWidgetStacked>(WID_C_SELECT_AFFILIATION)->SetDisplayedPlane(plane);
+			}
+
 			this->SetWidgetDisabledState(WID_C_COMPANY_JOIN, c->is_ai);
 			const StringID refusal = GetShareCommandRefusal(Commands::ShareEvict);
-			this->SetWidgetDisabledState(WID_C_EVICT, refusal != STR_NULL);
-			this->GetWidget<NWidgetCore>(WID_C_EVICT)->SetToolTip(refusal != STR_NULL ? refusal : STR_COMPANY_VIEW_EVICT_TOOLTIP);
+			this->reasons.Set(this, WID_C_EVICT, STR_COMPANY_VIEW_EVICT_TOOLTIP, refusal);
 
 			if (reinit) {
 				this->ReInit();
@@ -2550,15 +2573,27 @@ struct CompanyWindow : Window
 				if (this->window_number == _local_company) ShowNetworkCompanyPasswordWindow(this);
 				break;
 
+			case WID_C_PARENT_JOIN: {
+				const CompanyID company = (CompanyID)this->window_number;
+				if (_network_server) {
+					NetworkServerDoMove(ClientID::Server, company);
+					MarkWholeScreenDirty();
+				} else {
+					NetworkClientRequestMove(company, {}, true);
+				}
+				break;
+			}
+
+			case WID_C_SETTLE:
 			case WID_C_COMPANY_JOIN: {
 				CompanyID company = (CompanyID)this->window_number;
 				if (!_networking) {
 					if (IsInShareGroup(GetShareHome(), company)) SetLocalCompany(company);
 					MarkWholeScreenDirty();
 				} else if (_network_server) {
-					NetworkServerDoMove(ClientID::Server, company);
+					NetworkServerDoMove(ClientID::Server, company, true);
 					MarkWholeScreenDirty();
-				} else if (NetworkCompanyIsPassworded(company) && !IsInShareGroup(GetShareHome(), company)) {
+				} else if (NetworkCompanyIsPassworded(company) && company != GetShareHome()) {
 					/* ask for the password */
 					ShowQueryString({}, STR_NETWORK_NEED_COMPANY_PASSWORD_CAPTION, NETWORK_PASSWORD_LENGTH, this, CS_ALPHANUMERAL, QueryStringFlag::Password);
 					this->query_widget = WID_C_COMPANY_JOIN;

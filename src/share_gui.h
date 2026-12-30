@@ -11,6 +11,10 @@
 #define SHARE_GUI_H
 
 #include "company_type.h"
+#include "strings_type.h"
+#include "window_type.h"
+#include <map>
+#include <string>
 
 struct ShareOffer;
 struct ShareTender;
@@ -28,5 +32,29 @@ void AddShareMoneySentNews(const ShareMoneyRequest &request);
 void AddDebtPursuedNews(const Company *bankrupt, CompanyID receiver, Money amount);
 void InvalidateShareWindows();
 void CloseShareWindows();
+
+struct Window;
+enum class TooltipCloseCondition : uint8_t;
+
+/** Why buttons of a window are disabled, which is added to their tooltips. */
+class ButtonReasons {
+	std::map<WidgetID, std::string> reasons; ///< Reasons of the disabled buttons.
+
+public:
+	/**
+	 * Enable a button, or disable it and remember why.
+	 * @param w Window of the button.
+	 * @param widget The button.
+	 * @param tip Usual tooltip of the button.
+	 * @param reason Why it cannot be used, STR_NULL when it can be.
+	 */
+	void Set(Window *w, WidgetID widget, StringID tip, StringID reason);
+
+	/** As above, with a reason which is a text already, empty when the button can be used. */
+	void Set(Window *w, WidgetID widget, StringID tip, const std::string &reason);
+
+	/** For Window::OnTooltip: show the tooltip with the reason, if the button is disabled. */
+	bool ShowTooltip(Window *w, WidgetID widget, TooltipCloseCondition close_cond) const;
+};
 
 #endif /* SHARE_GUI_H */

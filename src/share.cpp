@@ -41,6 +41,7 @@ static CompanyID _share_home = CompanyID::Invalid();
 void InitializeShares()
 {
 	_share_state = {};
+	ResetSharePropertyDisplay();
 	_share_home = CompanyID::Invalid();
 	RebuildInfraAgreements();
 }
@@ -65,9 +66,16 @@ bool IsInShareGroup(CompanyID home, CompanyID company)
 	return false;
 }
 
+/** Own shares of a company which were issued with the agreement of its parent, see #Company::share_own_allotted. */
+static uint32_t GetShareAllotted(const Company *c)
+{
+	return std::min(c->share_own_allotted, c->shares.Get(c->index));
+}
+
 /**
  * Test whether the players of a company have the full say over another one: it is the company itself, or every share
- * on every step of the chain of parents up to \a home belongs to the next company of that chain.
+ * on every step of the chain of parents up to \a home belongs to the next company of that chain. Own shares of a
+ * company count against this, except those which the parent agreed to have issued to it.
  * @param home Company the player belongs to.
  * @param company Company the player plays.
  * @return True if nothing is held back from the player.
@@ -80,7 +88,9 @@ bool HasFullShareControl(CompanyID home, CompanyID company)
 
 	for (uint i = 0; i < MAX_COMPANIES; i++) {
 		const CompanyID parent = GetParentCompany(company);
-		if (parent == CompanyID::Invalid() || Company::Get(company)->shares.Get(parent) < Company::Get(company)->shares.Issued()) return false;
+		if (parent == CompanyID::Invalid()) return false;
+		const Company *c = Company::Get(company);
+		if (uint64_t{c->shares.Get(parent)} + GetShareAllotted(c) < c->shares.Total()) return false;
 		if (parent == home) return true;
 		company = parent;
 	}
@@ -124,6 +134,7 @@ bool IsShareGuestForbiddenCommand(Commands cmd)
 		case Commands::ShareFoundSubsidiary:
 		case Commands::ShareEvict:
 		case Commands::ShareIssue:
+		case Commands::ShareAllot:
 		case Commands::ShareIssueApprove:
 		case Commands::ShareMoneyRequest:
 		case Commands::ShareMoneyApprove:
@@ -215,9 +226,15 @@ bool CanPayOutShareFunds(CompanyID company)
 		const Company *c = Company::GetIfValid(company);
 		if (c == nullptr) return false;
 		if (IsTwoThirdsOfCompanyShares(c, c->shares.Get(company))) return true;
-		const auto &holdings = c->shares.Holdings();
-		if (holdings.size() != 1 || holdings[0].holder >= MAX_COMPANIES) return false;
-		company = holdings[0].holder;
+		const uint32_t allotted = GetShareAllotted(c);
+		CompanyID only = CompanyID::Invalid();
+		for (const ShareHolding &h : c->shares.Holdings()) {
+			if (h.holder == company && h.shares == allotted && allotted != 0) continue;
+			if (only != CompanyID::Invalid()) return false;
+			only = h.holder;
+		}
+		if (only >= MAX_COMPANIES) return false;
+		company = only;
 	}
 	return false;
 }
@@ -262,7 +279,8 @@ bool IsShareParentPlayer(CompanyID home, CompanyID company)
 		const CompanyID parent = GetParentCompany(company);
 		if (parent == CompanyID::Invalid()) return false;
 		const Company *c = Company::Get(company);
-		if (c->shares.Get(company) != 0 || !IsTwoThirdsOfCompanyShares(c, c->shares.Get(parent))) return false;
+		const uint32_t allotted = GetShareAllotted(c);
+		if (c->shares.Get(company) != allotted || !IsShareTwoThirds(c->shares.Get(parent), GetShareCompanyHeld(c) - allotted)) return false;
 		if (parent == home) return true;
 		company = parent;
 	}
@@ -503,6 +521,7 @@ static void OnSharesChanged(Company *target, CompanyID old_parent)
 		/* An approval only counts as long as the company which gave it is the parent. */
 		target->share_issue_approved = 0;
 		target->share_issue_approver = CompanyID::Invalid();
+		target->share_own_allotted = 0;
 	}
 
 	InvalidateWindowData(WindowClass::Company, target->index);
@@ -522,19 +541,22 @@ void TransferShares(Company *target, CompanyID from, CompanyID to, uint32_t shar
 	const CompanyID old_parent = GetParentCompany(target->index);
 	[[maybe_unused]] const bool moved = target->shares.Move(from, to, shares);
 	assert(moved);
+	/* Shares which leave the company and come back were not agreed to any more. */
+	if (from == target->index) target->share_own_allotted = GetShareAllotted(target);
 	OnSharesChanged(target, old_parent);
 }
 
 /**
- * Issue new shares of a company to the stock market. Open offers were made for a smaller number of shares, so they end.
+ * Issue new shares of a company. Open offers were made for a smaller number of shares, so they end.
  * All checks must have been made before.
  * @param target The company.
  * @param shares Number of new shares.
+ * @param holder Who gets them.
  */
-void IssueShares(Company *target, uint32_t shares)
+void IssueShares(Company *target, uint32_t shares, CompanyID holder)
 {
 	const CompanyID old_parent = GetParentCompany(target->index);
-	[[maybe_unused]] const bool issued = target->shares.Issue(SHARE_HOLDER_MARKET, shares);
+	[[maybe_unused]] const bool issued = target->shares.Issue(holder, shares);
 	assert(issued);
 	std::erase_if(_share_state.offers, [&](const ShareOffer &offer) { return offer.target == target->index; });
 	std::erase_if(_share_state.tenders, [&](const ShareTender &tender) { return tender.target == target->index; });
@@ -695,6 +717,7 @@ void RemoveCompanyFromShares(CompanyID old_owner, CompanyID new_owner)
 	Company *old_company = Company::GetIfValid(old_owner);
 	if (old_company == nullptr) return;
 	_share_removal_count++;
+	ResetSharePropertyDisplay();
 	RemoveCompanyFromReceipts(old_owner, new_owner);
 
 	std::erase_if(_share_state.offers, [&](const ShareOffer &offer) {

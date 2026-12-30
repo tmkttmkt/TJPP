@@ -1665,9 +1665,9 @@ private:
 	static void OnClickCompanyJoin(NetworkClientListWindow *w, Point, CompanyID company_id)
 	{
 		if (_network_server) {
-			NetworkServerDoMove(ClientID::Server, company_id);
+			NetworkServerDoMove(ClientID::Server, company_id, true);
 			MarkWholeScreenDirty();
-		} else if (NetworkCompanyIsPassworded(company_id) && !IsInShareGroup(GetShareHome(), company_id)) {
+		} else if (NetworkCompanyIsPassworded(company_id) && company_id != GetShareHome()) {
 			w->query_widget = WID_CL_COMPANY_JOIN;
 			w->join_company = company_id;
 			ShowQueryString({}, STR_NETWORK_NEED_COMPANY_PASSWORD_CAPTION, NETWORK_PASSWORD_LENGTH, w, CS_ALPHANUMERAL, QueryStringFlag::Password);

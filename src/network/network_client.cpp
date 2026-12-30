@@ -786,10 +786,11 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::SendRCon(std::string_view pass
  * @param password The password of the company to move to.
  * @return The new state the network.
  */
-NetworkRecvStatus ClientNetworkGameSocketHandler::SendMove(CompanyID company, std::string_view password)
+NetworkRecvStatus ClientNetworkGameSocketHandler::SendMove(CompanyID company, std::string_view password, bool as_parent)
 {
 	auto p = std::make_unique<Packet>(my_client, PacketGameType::ClientMove, TCP_MTU);
 	p->Send_uint8(company);
+	p->Send_bool(as_parent);
 	p->Send_string(GenerateCompanyPasswordHash(password, _company_password_server_id, _company_password_game_seed));
 	my_client->SendPacket(std::move(p));
 	return NetworkRecvStatus::Okay;
@@ -1622,9 +1623,9 @@ void NetworkClientSendSettingsPassword(std::string_view password)
  * @param pass the password, is only checked on the server end if a password is needed.
  * @return void
  */
-void NetworkClientRequestMove(CompanyID company_id, std::string_view pass)
+void NetworkClientRequestMove(CompanyID company_id, std::string_view pass, bool as_parent)
 {
-	MyClient::SendMove(company_id, pass);
+	MyClient::SendMove(company_id, pass, as_parent);
 }
 
 /**
