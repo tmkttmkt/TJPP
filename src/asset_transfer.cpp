@@ -1326,17 +1326,19 @@ CommandCost PlanAssetTransfer(AssetTransferPlan &plan, CompanyID giver, CompanyI
 /** Give the vehicles which move and which shared orders with vehicles which stay a list of their own. */
 static void SplitAssetOrders(const AssetVehicles &vehicles)
 {
-	std::map<const OrderList *, std::vector<Vehicle *>> moved;
+	/* By index, not by address: the new lists get their numbers in this order, which all players must agree on. */
+	std::map<OrderListID, std::vector<Vehicle *>> moved;
 	for (Vehicle *v : vehicles.moved) {
-		if (v->orders != nullptr) moved[v->orders].push_back(v);
+		if (v->orders != nullptr) moved[v->orders->index].push_back(v);
 	}
-	std::set<const OrderList *> stays;
+	std::set<OrderListID> stays;
 	for (const Vehicle *v : vehicles.retained) {
-		if (v->orders != nullptr && moved.contains(v->orders)) stays.insert(v->orders);
+		if (v->orders != nullptr && moved.contains(v->orders->index)) stays.insert(v->orders->index);
 	}
 
-	for (auto &[list, members] : moved) {
-		if (!stays.contains(list)) continue;
+	for (auto &[id, members] : moved) {
+		if (!stays.contains(id)) continue;
+		const OrderList *list = members.front()->orders;
 		std::vector<Order> orders;
 		for (const Order *order : list->Orders()) orders.push_back(*order);
 		const std::vector<DispatchSchedule> schedules = const_cast<OrderList *>(list)->GetScheduledDispatchScheduleSet();
@@ -1576,11 +1578,10 @@ static void TransferAssetEarnings(const AssetTransferPlan &plan, CompanyID recei
 	Company *from = Company::Get(plan.giver);
 	Company *to = Company::Get(receiver);
 	if (to->share_history.size() < from->share_history.size()) to->share_history.resize(from->share_history.size());
-	/* Expenses are not positive, and MulDivShares only takes amounts which are not negative. */
+	/* Expenses are not positive. Split into thousands, so that neither the product nor a sign overflows. */
 	auto part = [&](Money amount) {
-		const int64_t value = std::max<int64_t>(static_cast<int64_t>(amount), -INT64_MAX);
-		const int64_t moved = MulDivShares(std::abs(value), plan.profit_share, 1000, false);
-		return Money{value < 0 ? -moved : moved};
+		const int64_t value = static_cast<int64_t>(amount);
+		return Money{value / 1000 * plan.profit_share + value % 1000 * static_cast<int64_t>(plan.profit_share) / 1000};
 	};
 	for (size_t i = 0; i < from->share_history.size(); i++) {
 		const Money income = part(from->share_history[i].income);

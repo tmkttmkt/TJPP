@@ -2519,6 +2519,7 @@ void NetworkServerDoMove(ClientID client_id, CompanyID company_id, bool own_righ
 		if (!own_right || !Company::IsValidID(company_id) || ci->share_home == company_id) return;
 		ci->UpdateShareHome(company_id, true);
 		NetworkUpdateClientInfo(client_id);
+		InvalidateWindowData(WindowClass::NetworkClientList, 0);
 		return;
 	}
 

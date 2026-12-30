@@ -1230,7 +1230,8 @@ static bool ConJoinCompany(std::span<std::string_view> argv)
 		return true;
 	}
 
-	if (info->client_playas == *company_id) {
+	/* A visitor from the parent company can still join the company it is in. */
+	if (info->client_playas == *company_id && (*company_id == COMPANY_SPECTATOR || GetShareHome() == *company_id)) {
 		IConsolePrint(CC_ERROR, "You are already there!");
 		return true;
 	}

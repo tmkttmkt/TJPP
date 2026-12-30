@@ -835,6 +835,10 @@ void AfterLoadShares()
 		c->shares.Reset(c->index);
 	}
 
+	for (Company *c : Company::Iterate()) {
+		c->share_own_allotted = GetParentCompany(c->index) == CompanyID::Invalid() ? 0 : GetShareAllotted(c);
+	}
+
 	/* Offers and requests are answered by their identifier, so each needs one of its own. */
 	std::vector<ShareOfferID> seen{0};
 	auto repeated = [&seen](const auto &entry) {

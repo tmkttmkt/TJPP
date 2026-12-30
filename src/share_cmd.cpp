@@ -233,6 +233,7 @@ CommandCost CmdSharePublish(DoCommandFlags flags, uint32_t shares, Money min_tot
 		_share_state.market_cash -= proceeds;
 		c->share_intake += shares;
 		TransferShares(c, c->index, SHARE_HOLDER_MARKET, shares);
+		RecordShareMarketTrade(c->index, -static_cast<int64_t>(shares));
 		/* Going public without selling moves no shares. */
 		InvalidateWindowData(WindowClass::Company, c->index);
 		InvalidateShareWindows();
@@ -273,6 +274,7 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
 		if (flags.Test(DoCommandFlag::Execute)) {
 			_share_state.market_cash += cost;
 			TransferShares(t, SHARE_HOLDER_MARKET, me, shares);
+			RecordShareMarketTrade(target, shares);
 		}
 		return CommandCost(ExpensesType::Other, cost);
 	}
@@ -287,6 +289,7 @@ CommandCost CmdShareMarketTrade(DoCommandFlags flags, CompanyID target, bool buy
 		_share_state.market_cash -= proceeds;
 		t->share_intake += shares;
 		TransferShares(t, me, SHARE_HOLDER_MARKET, shares);
+		RecordShareMarketTrade(target, -static_cast<int64_t>(shares));
 	}
 	return CommandCost(ExpensesType::Other, -proceeds);
 }
@@ -463,6 +466,7 @@ CommandCost CmdShareAllot(DoCommandFlags flags, CompanyID target, uint32_t share
 	const CompanyID parent = GetParentCompany(target);
 	const bool own = me == target;
 	Money cost = 0;
+	Money compensation = 0; // Paid by the parent to the market for new own shares.
 	if (own) {
 		/* Own shares get no dividend, so anybody else who holds shares would lose a part of theirs. */
 		for (const ShareHolding &h : t->shares.Holdings()) {
@@ -471,13 +475,30 @@ CommandCost CmdShareAllot(DoCommandFlags flags, CompanyID target, uint32_t share
 		if (parent != CompanyID::Invalid()) {
 			if (uint64_t{2} * t->shares.Get(parent) <= uint64_t{t->shares.Issued()} + shares) return CommandCost(STR_ERROR_SHARES_ALLOT_CONTROL);
 			if (t->share_issue_approver != parent || t->share_issue_approved < shares) return CommandCost(STR_ERROR_SHARES_ISSUE_APPROVAL);
+
+			/* The own shares take from the part of the parent. Its other owners lose with it: companies cannot be made
+			 * up for, and the market gets its part of the loss as when money leaves the parent. */
+			if (HasOtherCompanyShareholders(Company::Get(parent), target)) return CommandCost(STR_ERROR_SHARES_ALLOT_PARENT_OWNERS);
+			const uint32_t held = t->shares.Get(parent);
+			const Money before = GetShareHoldingValue(t, held);
+			const ShareRegister saved = t->shares;
+			t->shares.Issue(target, shares);
+			const Money after = GetShareHoldingValue(t, held);
+			t->shares = saved;
+			const Money lost = before > after ? before - after + 1 : Money{0}; // One more for what rounding hides.
+			const std::optional<Money> part = GetShareMarketPayment(lost, GetShareMarketClaim(parent), 0);
+			if (!part.has_value()) return CommandCost(STR_ERROR_SHARES_MARKET_PART);
+			compensation = *part;
+			if (compensation > GetShareFunds(parent)) return CommandCost(STR_ERROR_SHARES_OWN_FUNDS);
 		}
 	} else {
 		if (parent != me) return CommandCost(STR_ERROR_SHARES_NOT_PARENT);
-		cost = GetShareIssueProceeds(t, shares);
+		cost = GetShareIssueProceeds(t, shares, me);
 		if (cost < Money{SHARE_MIN_ISSUE_PROCEEDS}) return CommandCost(STR_ERROR_SHARES_ISSUE_TOO_SMALL);
 		if (cost > GetShareFunds(me)) return CommandCost(STR_ERROR_SHARES_OWN_FUNDS);
 		if (cost > max_total) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
+		/* The money must arrive as a whole. */
+		if (t->money > 0 && cost > Money{INT64_MAX} - t->money) return CommandCost(STR_ERROR_SHARES_PRICE_LIMIT);
 	}
 
 	if (flags.Test(DoCommandFlag::Execute)) {
@@ -487,6 +508,10 @@ CommandCost CmdShareAllot(DoCommandFlags flags, CompanyID target, uint32_t share
 		if (own && parent != CompanyID::Invalid()) {
 			t->share_issue_approved -= shares;
 			t->share_own_allotted += shares;
+			if (compensation != 0) {
+				_share_state.market_cash += compensation;
+				SubtractMoneyFromCompany(parent, CommandCost(ExpensesType::Other, compensation));
+			}
 		}
 		if (!own) SubtractMoneyFromCompany(target, CommandCost(ExpensesType::Other, -cost));
 	}

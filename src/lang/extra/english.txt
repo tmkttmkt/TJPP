@@ -2721,9 +2721,9 @@ STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}The pare
 STR_SHARES_ISSUE_BUTTON                                         :{BLACK}Issue to market
 STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}Issue new shares to the stock market at what a share is worth. All holders will own a smaller part of a larger company
 STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}Allow issue
-STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}As parent company, allow this company to issue new shares
+STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}As parent company, allow this company to issue new shares, to the market or to itself. For own shares the parent pays the stock market its part of what it loses
 STR_SHARES_QUERY_ISSUE                                          :{WHITE}Number of new shares
-STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}New shares to allow (0 to withdraw)
+STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}New shares to allow, market or own (0 to withdraw)
 STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}Issue {COMMA} new shares to the market{}for {CURRENCY_LONG}?
 STR_SHARES_ISSUE_SELF_BUTTON                                    :{BLACK}Issue to itself
 STR_SHARES_ISSUE_SELF_TOOLTIP                                   :{BLACK}Issue new shares which the company holds itself. No money comes in. They can be sold later, also when going public. Every share is worth less with more of them
@@ -2735,6 +2735,9 @@ STR_SHARES_CONFIRM_ISSUE_SELF                                   :{WHITE}Issue {C
 STR_SHARES_CONFIRM_ISSUE_PARENT                                 :{WHITE}Buy {COMMA} new shares for {CURRENCY_LONG}?{}The money goes to {COMPANY}
 STR_ERROR_SHARES_ALLOT_HOLDERS                                  :{WHITE}... not with shareholders other than the company itself and its parent
 STR_ERROR_SHARES_ALLOT_CONTROL                                  :{WHITE}... the parent company would lose its majority
+STR_SHARES_MOMENTUM_BUYING                                      :{BLACK}Recent buying: buying costs about {NUM}% more or above
+STR_SHARES_MOMENTUM_SELLING                                     :{BLACK}Recent selling: selling brings about {NUM}% less or below
+STR_ERROR_SHARES_ALLOT_PARENT_OWNERS                            :{WHITE}... not while other companies hold shares of the parent company
 STR_SHARES_TOOLTIP_UNAVAILABLE                                  :{BLACK}{STRING}{}Unavailable: {RAW_STRING}
 STR_SHARES_REASON_UNAVAILABLE                                   :not possible now
 STR_SHARES_REASON_OWN_ONLY                                      :only while playing this company

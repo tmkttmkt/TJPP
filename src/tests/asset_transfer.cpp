@@ -860,6 +860,9 @@ TEST_CASE("Shares - random operations with months and removals keep the books so
 		};
 
 		const uint kind = below(14);
+		/* Only new shares change how many there are. */
+		std::map<CompanyID, uint64_t> issued_before;
+		for (const Company *x : Company::Iterate()) issued_before[x->index] = x->shares.Issued();
 		auto note = [&](const CommandCost &res) { if (res.Succeeded()) done[kind]++; };
 		switch (kind) {
 			case 0: note(RunAsCompany<Commands::SharePublish>(actor, below(4) == 0 ? 0 : shares, Money{0})); break;
@@ -902,13 +905,18 @@ TEST_CASE("Shares - random operations with months and removals keep the books so
 				const CompanyID parent = GetParentCompany(issuer);
 				const uint32_t issue = (below(4) + 1) * 100;
 				if (parent != CompanyID::Invalid()) RunAsCompany<Commands::ShareIssueApprove>(parent.base(), issuer, issue);
-				note(RunAsCompany<Commands::ShareIssue>(issuer.base(), issue, Money{0}));
+				const CommandCost issued = RunAsCompany<Commands::ShareIssue>(issuer.base(), issue, Money{0});
+				if (issued.Succeeded()) issued_before[issuer] += issue;
+				note(issued);
 				/* New shares for the company itself, or for its parent. */
 				const CompanyID allotted = other;
 				const CompanyID owner = GetParentCompany(allotted);
 				if (owner != CompanyID::Invalid()) RunAsCompany<Commands::ShareIssueApprove>(owner.base(), allotted, issue);
 				const CommandCost allot = RunAsCompany<Commands::ShareAllot>((owner != CompanyID::Invalid() && below(2) == 0 ? owner : allotted).base(), allotted, issue, high);
-				if (allot.Succeeded()) allots++;
+				if (allot.Succeeded()) {
+					allots++;
+					issued_before[allotted] += issue;
+				}
 				note(allot);
 				break;
 			}
@@ -956,6 +964,7 @@ TEST_CASE("Shares - random operations with months and removals keep the books so
 				fresh->name = "Company";
 				fresh->president_name = "President";
 				w.companies[gone.base()] = fresh;
+				issued_before.erase(gone);
 				done[kind]++;
 				break;
 			}
@@ -970,6 +979,7 @@ TEST_CASE("Shares - random operations with months and removals keep the books so
 				REQUIRE((h.holder == SHARE_HOLDER_MARKET || Company::IsValidID(h.holder)));
 			}
 			REQUIRE(held == company->shares.Issued());
+			if (issued_before.contains(company->index)) REQUIRE(company->shares.Issued() == issued_before[company->index]);
 			REQUIRE(company->current_loan >= 0);
 			for (const ShareMonth &month : company->share_history) {
 				REQUIRE(month.income >= 0);

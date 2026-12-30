@@ -25,7 +25,7 @@ enum SlXvFeatureIndex {
 	XSLFI_NULL                          = 0,      ///< Unused value, to indicate that no extended feature test is in use
 	XSLFI_COMPANY_RGB24,                          ///< True-colour company liveries
 	XSLFI_COMPANIES_240,                          ///< 240 companies, owner bits and company masks
-	XSLFI_SHARES,                                 ///< Company shares as a ledger. 2: companies can issue shares, monthly figures of the stock market. 3: shares issued to the company itself
+	XSLFI_SHARES,                                 ///< Company shares as a ledger. 2: companies can issue shares, monthly figures of the stock market. 3: shares issued to the company itself 4: momentum of the share prices.
 	XSLFI_VERSION_LABEL,                          ///< Version label
 	XSLFI_UPSTREAM_VERSION,                       ///< Corresponding upstream savegame version
 	XSLFI_TRACE_RESTRICT,                         ///< Trace restrict

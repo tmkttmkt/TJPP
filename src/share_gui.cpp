@@ -290,6 +290,10 @@ struct CompanySharesWindow : public Window {
 		}
 		line(parent == CompanyID::Invalid() ? GetString(STR_SHARES_PARENT_NONE) : GetString(STR_SHARES_PARENT, parent));
 		line(GetString(STR_SHARES_PRICE, GetSharePrice(c, 100), market_shares, issued));
+		if (const int64_t momentum = GetShareMomentum(c); momentum != 0) {
+			const int64_t percent = momentum * 100 / static_cast<int64_t>(issued);
+			if (percent != 0) line(GetString(percent > 0 ? STR_SHARES_MOMENTUM_BUYING : STR_SHARES_MOMENTUM_SELLING, std::abs(percent)));
+		}
 		line(GetString(STR_SHARES_VALUATION, GetShareValuation(c), GetShareExpectedProfit(c)));
 
 		const uint32_t buyable = std::min(market_shares, GetShareTradeBlock(c));
@@ -408,7 +412,8 @@ struct CompanySharesWindow : public Window {
 				{WID_CS_ISSUE_SELF, STR_SHARES_ISSUE_SELF_TOOLTIP}, {WID_CS_ISSUE_PARENT, STR_SHARES_ISSUE_PARENT_TOOLTIP},
 				{WID_CS_ISSUE_APPROVE, STR_SHARES_ISSUE_APPROVE_TOOLTIP},
 			};
-			for (const auto &[widget, tip] : buttons) set(widget, tip, STR_SHARES_NOTE_SPECTATOR);
+			const StringID why = _settings_game.economy.allow_shares ? STR_SHARES_NOTE_SPECTATOR : STR_SHARES_REASON_UNAVAILABLE;
+			for (const auto &[widget, tip] : buttons) set(widget, tip, why);
 			return;
 		}
 
@@ -505,9 +510,10 @@ struct CompanySharesWindow : public Window {
 	/** Ask whether a trade with these figures is wanted. */
 	void Confirm(EncodedString &&message, std::function<void()> action)
 	{
-		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. */
-		this->confirmed_action = [removed = GetShareRemovalCount(), action = std::move(action)]() {
-			if (removed == GetShareRemovalCount()) action();
+		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. The
+		 * same question also means something else to another company. */
+		this->confirmed_action = [removed = GetShareRemovalCount(), actor = _local_company, action = std::move(action)]() {
+			if (removed == GetShareRemovalCount() && actor == _local_company) action();
 		};
 		ShowQuery(GetEncodedString(STR_SHARES_CONFIRM_CAPTION), std::move(message), this, [](Window *w, bool confirmed) {
 			if (confirmed) static_cast<CompanySharesWindow *>(w)->confirmed_action();
@@ -1202,7 +1208,13 @@ struct ShareOffersWindow : public Window {
 		} else if (const ShareMoneyRequest *r = this->GetSelectedRequest(); r != nullptr) {
 			accept = reject = tender_accept = STR_SHARES_REASON_WRONG_KIND;
 			approve = GetShareStrictRefusal(Commands::ShareMoneyApprove, TestShareCommand<Commands::ShareMoneyApprove>(r->id));
-			withdraw = r->sender == _local_company ? STR_NULL : STR_SHARES_REASON_SENDER_ONLY;
+			if (r->sender != _local_company) {
+				withdraw = STR_SHARES_REASON_SENDER_ONLY;
+			} else {
+				/* The same command as #PostShareMoneyRequest sends. */
+				const Commands cmd = IsShareParentPlayer(GetShareHome(), _local_company) ? Commands::ShareMoneyRequestAsParent : Commands::ShareMoneyRequest;
+				withdraw = GetShareStrictRefusal(cmd, TestShareCommand<Commands::ShareMoneyRequest>(r->dest, Money{0}));
+			}
 		}
 
 		this->reasons.Set(this, WID_SO_ACCEPT, STR_SHARES_ACCEPT_TOOLTIP, accept);
@@ -1246,9 +1258,10 @@ struct ShareOffersWindow : public Window {
 	/** Ask whether a trade with these figures is wanted. */
 	void Confirm(EncodedString &&message, std::function<void()> action)
 	{
-		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. */
-		this->confirmed_action = [removed = GetShareRemovalCount(), action = std::move(action)]() {
-			if (removed == GetShareRemovalCount()) action();
+		/* The number of a company which is removed meanwhile may be in use by another one when the answer comes. The
+		 * same question also means something else to another company. */
+		this->confirmed_action = [removed = GetShareRemovalCount(), actor = _local_company, action = std::move(action)]() {
+			if (removed == GetShareRemovalCount() && actor == _local_company) action();
 		};
 		ShowQuery(GetEncodedString(STR_SHARES_CONFIRM_CAPTION), std::move(message), this, [](Window *w, bool confirmed) {
 			if (confirmed) static_cast<ShareOffersWindow *>(w)->confirmed_action();

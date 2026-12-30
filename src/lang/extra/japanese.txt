@@ -414,9 +414,9 @@ STR_SHARES_NOTE_ISSUE_APPROVED                                  :{BLACK}親会�
 STR_SHARES_ISSUE_BUTTON                                         :{BLACK}市場向け増資
 STR_SHARES_ISSUE_TOOLTIP                                        :{BLACK}新しい株を1株の価値の値段で市場へ売ります。持ち主の割合は下がり、会社の金は増えます
 STR_SHARES_ISSUE_APPROVE_BUTTON                                 :{BLACK}増資を承認
-STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}親会社として、この会社の増資を承認します
+STR_SHARES_ISSUE_APPROVE_TOOLTIP                                :{BLACK}親会社として、この会社の増資を承認します。市場向けと自社持ちの両方に使えます。親会社に市場の株主がいると、自社持ちではその目減り分を親会社が市場に払います
 STR_SHARES_QUERY_ISSUE                                          :{WHITE}増資する株数
-STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}承認する増資の株数(0で取消)
+STR_SHARES_QUERY_ISSUE_APPROVE                                  :{WHITE}承認する株数(市場向け・自社持ち共通、0で取消)
 STR_SHARES_CONFIRM_ISSUE                                        :{WHITE}{COMMA}株を増資して市場へ売り、{}{CURRENCY_LONG}を受け取りますか?
 STR_SHARES_ISSUE_SELF_BUTTON                                    :{BLACK}自社持ちで増資
 STR_SHARES_ISSUE_SELF_TOOLTIP                                   :{BLACK}新しい株を自社で持ちます。お金は入りません。持った株は後で上場や市場で売れます。株が増える分、1株の価値は下がります
@@ -428,6 +428,9 @@ STR_SHARES_CONFIRM_ISSUE_SELF                                   :{WHITE}{COMMA}�
 STR_SHARES_CONFIRM_ISSUE_PARENT                                 :{WHITE}{COMMA}株を{CURRENCY_LONG}で引き受けます。{}代金は{COMPANY}に入ります。よろしいですか?
 STR_ERROR_SHARES_ALLOT_HOLDERS                                  :{WHITE}... 親会社以外の持ち主がいる会社は、自社持ちで増資できません
 STR_ERROR_SHARES_ALLOT_CONTROL                                  :{WHITE}... 親会社の持ち分が過半数でなくなります
+STR_SHARES_MOMENTUM_BUYING                                      :{BLACK}直近の買いで、買値が約{NUM}%以上高くなっています
+STR_SHARES_MOMENTUM_SELLING                                     :{BLACK}直近の売りで、売値が約{NUM}%以上安くなっています
+STR_ERROR_SHARES_ALLOT_PARENT_OWNERS                            :{WHITE}... 親会社の株を他の会社が持っている間は、自社持ちで増資できません
 STR_SHARES_TOOLTIP_UNAVAILABLE                                  :{BLACK}{STRING}{}【使えない理由】{RAW_STRING}
 STR_SHARES_REASON_UNAVAILABLE                                   :今はできません
 STR_SHARES_REASON_OWN_ONLY                                      :この会社を操作している時だけ使えます
